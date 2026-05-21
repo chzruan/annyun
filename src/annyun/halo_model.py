@@ -64,7 +64,7 @@ class HaloModel:
         u_s_k = profile.u_k(k, logM, z, cosmo)
 
         k_paired, P_hh_k = xi2pk_along_axis(r, xi_hh, axis=-1)
-        if not np.allclose(k_paired, k):
+        if k_paired.size != k.size or not np.allclose(k_paired, k):
             log_k_paired = np.log(k_paired)
             log_k = np.log(k)
             P_hh_k_interp = np.empty((N_M, N_M, k.size))
@@ -74,7 +74,7 @@ class HaloModel:
             P_hh_k = P_hh_k_interp
 
         r_paired, lambda_ss_r = pk2xi_along_axis(k, u_s_k ** 2, axis=-1)
-        if not np.allclose(r_paired, r):
+        if r_paired.size != r.size or not np.allclose(r_paired, r):
             log_r_paired = np.log(r_paired)
             log_r = np.log(r)
             lam_interp = np.empty((N_M, r.size))
