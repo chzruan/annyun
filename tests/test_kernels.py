@@ -55,3 +55,71 @@ def test_xi_1h_ss_matches_hand_computation():
     integrand = (dn * NsNs)[:, None] * lam
     expected = np.trapezoid(integrand, logM, axis=0) / n_s ** 2
     np.testing.assert_allclose(out, expected)
+
+
+from annyun.kernels import xi_2h_cc, P_2h_cs, P_2h_ss
+
+
+def test_xi_2h_cc_separable_check():
+    """If xi_hh[i,j,r] = a(r) * b(i)*b(j), then xi_2h_cc(r) = (1/n_c^2) * (int_w_b)^2 * a(r)."""
+    logM = np.array([12.0, 13.0, 14.0])
+    dn = np.array([1.0, 2.0, 3.0])
+    Nc = np.array([0.5, 0.7, 0.9])
+    b = np.array([0.1, 0.2, 0.4])
+    a = np.array([1.0, 2.0, 3.0, 4.0])
+    xi_hh = (b[:, None, None] * b[None, :, None]) * a[None, None, :]
+
+    n_c = 1.234
+    out = xi_2h_cc(logM, dn, Nc, xi_hh, n_c=n_c)
+
+    w = dn * Nc * b
+    W = np.trapezoid(w, logM)
+    expected = (W ** 2) * a / n_c ** 2
+    np.testing.assert_allclose(out, expected, rtol=1e-12)
+
+
+def test_P_2h_cs_separable_check():
+    logM = np.array([12.0, 13.0, 14.0])
+    dn = np.array([1.0, 2.0, 3.0])
+    Nc = np.array([0.5, 0.7, 0.9])
+    Ns = np.array([0.0, 1.5, 4.0])
+    u_s_k = np.array([
+        [0.9, 0.5, 0.1],
+        [0.95, 0.6, 0.2],
+        [1.0, 0.7, 0.3],
+    ])
+    b = np.array([0.1, 0.2, 0.4])
+    a = np.array([10.0, 20.0, 30.0])
+    P_hh = (b[:, None, None] * b[None, :, None]) * a[None, None, :]
+    n_c, n_s = 0.8, 1.2
+
+    out = P_2h_cs(logM, dn, Nc, Ns, u_s_k, P_hh, n_c=n_c, n_s=n_s)
+
+    w1 = dn * Nc * b
+    W1 = np.trapezoid(w1, logM)
+    inner = (dn * Ns * b)[:, None] * u_s_k
+    W2_k = np.trapezoid(inner, logM, axis=0)
+    expected = W1 * W2_k * a / (n_c * n_s)
+    np.testing.assert_allclose(out, expected, rtol=1e-12)
+
+
+def test_P_2h_ss_symmetric_separable_check():
+    logM = np.array([12.0, 13.0, 14.0])
+    dn = np.array([1.0, 2.0, 3.0])
+    Ns = np.array([0.0, 1.5, 4.0])
+    u_s_k = np.array([
+        [0.9, 0.5, 0.1],
+        [0.95, 0.6, 0.2],
+        [1.0, 0.7, 0.3],
+    ])
+    b = np.array([0.1, 0.2, 0.4])
+    a = np.array([10.0, 20.0, 30.0])
+    P_hh = (b[:, None, None] * b[None, :, None]) * a[None, None, :]
+    n_s = 1.2
+
+    out = P_2h_ss(logM, dn, Ns, u_s_k, P_hh, n_s=n_s)
+
+    inner = (dn * Ns * b)[:, None] * u_s_k
+    W = np.trapezoid(inner, logM, axis=0)
+    expected = W ** 2 * a / n_s ** 2
+    np.testing.assert_allclose(out, expected, rtol=1e-12)
