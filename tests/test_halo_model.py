@@ -138,3 +138,41 @@ def test_galaxy_clustering_all_centrals_limit(small_inputs):
     np.testing.assert_array_equal(res.xi_2h_cs, np.zeros_like(res.xi_2h_cs))
     np.testing.assert_array_equal(res.xi_2h_ss, np.zeros_like(res.xi_2h_ss))
     np.testing.assert_allclose(res.xi_gg, res.xi_2h_cc, rtol=1e-12)
+
+
+def test_linear_bias_limit_large_r(cosmo):
+    """At large r and centrals-only, xi_gg → b_g^2 * xi_mm(r)."""
+    logM = np.linspace(12.0, 15.0, 20)
+    M = 10.0 ** logM
+    dn = 1e-2 * (M / 1e13) ** -1.0
+    b = 1.0 + 0.3 * (logM - 13.0)
+    r = np.logspace(-1, 2, 256)
+    xi_mm = 30.0 * (r / 5.0) ** -1.8 * np.exp(-r / 30.0)
+    xi_hh = (b[:, None, None] * b[None, :, None]) * xi_mm[None, None, :]
+
+    profile = NFWProfile(c_model="duffy08", halo_def="200m")
+    hm = HaloModel(cosmo=cosmo, z=0.0, logM=logM, dn_dlogM=dn, r=r,
+                   xi_hh=xi_hh, profile=profile)
+
+    class CentralOnly:
+        def N_c(self_, lm):
+            return (lm >= 13.0).astype(float)
+        def N_s(self_, lm):
+            return np.zeros_like(np.asarray(lm, dtype=float))
+        def NcNs(self_, lm):
+            return self_.N_s(lm)
+        def NsNs_minus_1(self_, lm):
+            return self_.N_s(lm) ** 2
+
+    hod = CentralOnly()
+    res = hm.galaxy_clustering(hod)
+
+    Nc = hod.N_c(logM)
+    n_c = np.trapezoid(dn * Nc, logM)
+    bg = np.trapezoid(dn * Nc * b, logM) / n_c
+
+    expected = bg ** 2 * xi_mm
+    large_r_mask = (r > 5.0) & (r < 50.0)
+    np.testing.assert_allclose(
+        res.xi_gg[large_r_mask], expected[large_r_mask], rtol=0.05
+    )
