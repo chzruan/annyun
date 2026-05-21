@@ -13,7 +13,7 @@
   - per-component decomposition of both (1h_cs, 1h_ss, 2h_cc, 2h_cs, 2h_ss)
 - Pluggable HOD via abstract base class. Ship `ZhengHOD` in v1.
 - Pluggable halo profile via abstract base class. Ship `NFWProfile` in v1.
-- Built-in concentration–mass relations (`ludlow`, `diemer_joyce`) and halo radius from `astropy.cosmology` + halo overdensity definition.
+- Built-in concentration–mass relations (`ludlow`, `duffy08`) and halo radius from `astropy.cosmology` + halo overdensity definition.
 - Ship pytest unit + integration tests and one end-to-end example notebook.
 
 ### Non-goals (v1, deferred)
@@ -52,7 +52,7 @@ annyun/
 │   ├── cosmology.py      # thin wrapper on astropy.FlatLambdaCDM: ρ_mean(z), R_h(M, def)
 │   ├── grids.py          # LogMassGrid, RGrid, KGrid dataclasses + validation
 │   ├── ft.py             # mcfit helpers: xi2pk / pk2xi over a mass-cube axis
-│   ├── concentration.py  # ludlow, diemer_joyce c-M relations
+│   ├── concentration.py  # ludlow, duffy08 c-M relations
 │   ├── profiles.py       # Profile ABC; NFWProfile (analytic u_r and u_k)
 │   ├── hod.py            # HOD ABC; ZhengHOD
 │   ├── halo_model.py     # HaloModel orchestrator
