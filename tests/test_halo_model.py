@@ -67,3 +67,74 @@ def test_halo_model_accepts_custom_k_of_different_size(small_inputs):
     assert hm.k.size == 32
     assert hm.P_hh_k.shape[-1] == 32
     assert hm.u_s_k.shape[-1] == 32
+
+
+from annyun.hod import ZhengHOD
+from annyun.result import ClusteringResult
+
+
+@pytest.fixture
+def hm_and_hod(small_inputs):
+    profile = NFWProfile(c_model="duffy08", halo_def="200m")
+    hm = HaloModel(profile=profile, **small_inputs)
+    hod = ZhengHOD(logMcut=12.5, logM1=13.7, alpha=1.0, sigma=0.3, kappa=1.0)
+    return hm, hod
+
+
+def test_number_densities_positive(hm_and_hod):
+    hm, hod = hm_and_hod
+    n_c, n_s, n_g = hm.number_densities(hod)
+    assert n_c > 0
+    assert n_s > 0
+    assert n_g == pytest.approx(n_c + n_s, rel=1e-12)
+
+
+def test_galaxy_clustering_returns_result(hm_and_hod):
+    hm, hod = hm_and_hod
+    res = hm.galaxy_clustering(hod)
+    assert isinstance(res, ClusteringResult)
+    assert res.xi_gg.shape == hm.r.shape
+    assert res.P_gg.shape == hm.k.shape
+    for arr_name in ("xi_1h_cs", "xi_1h_ss", "xi_2h_cc", "xi_2h_cs", "xi_2h_ss"):
+        assert getattr(res, arr_name).shape == hm.r.shape
+    for arr_name in ("P_1h_cs", "P_1h_ss", "P_2h_cc", "P_2h_cs", "P_2h_ss"):
+        assert getattr(res, arr_name).shape == hm.k.shape
+
+
+def test_galaxy_clustering_sum_of_components(hm_and_hod):
+    """xi_gg = f_c^2 xi_2h_cc + 2 f_c f_s (xi_1h_cs + xi_2h_cs) + f_s^2 (xi_1h_ss + xi_2h_ss)."""
+    hm, hod = hm_and_hod
+    res = hm.galaxy_clustering(hod)
+    f_c, f_s = res.f_c, res.f_s
+    rebuilt_xi = (
+        f_c ** 2 * res.xi_2h_cc
+        + 2.0 * f_c * f_s * (res.xi_1h_cs + res.xi_2h_cs)
+        + f_s ** 2 * (res.xi_1h_ss + res.xi_2h_ss)
+    )
+    np.testing.assert_allclose(res.xi_gg, rebuilt_xi, rtol=1e-12, atol=1e-300)
+    rebuilt_P = (
+        f_c ** 2 * res.P_2h_cc
+        + 2.0 * f_c * f_s * (res.P_1h_cs + res.P_2h_cs)
+        + f_s ** 2 * (res.P_1h_ss + res.P_2h_ss)
+    )
+    np.testing.assert_allclose(res.P_gg, rebuilt_P, rtol=1e-12, atol=1e-300)
+
+
+def test_galaxy_clustering_all_centrals_limit(small_inputs):
+    """A HOD with N_s ≡ 0 → f_s = 0; xi_gg = xi_2h_cc."""
+    profile = NFWProfile(c_model="duffy08", halo_def="200m")
+    hm = HaloModel(profile=profile, **small_inputs)
+
+    class CentralOnly(ZhengHOD):
+        def N_s(self, logM):
+            return np.zeros_like(np.asarray(logM, dtype=float))
+
+    hod = CentralOnly(logMcut=12.5, logM1=99.0, alpha=1.0, sigma=0.3)
+    res = hm.galaxy_clustering(hod)
+    assert res.f_s == 0.0
+    assert res.f_c == 1.0
+    np.testing.assert_array_equal(res.xi_1h_cs, np.zeros_like(res.xi_1h_cs))
+    np.testing.assert_array_equal(res.xi_1h_ss, np.zeros_like(res.xi_1h_ss))
+    np.testing.assert_array_equal(res.xi_2h_cs, np.zeros_like(res.xi_2h_cs))
+    np.testing.assert_array_equal(res.xi_2h_ss, np.zeros_like(res.xi_2h_ss))
+    np.testing.assert_allclose(res.xi_gg, res.xi_2h_cc, rtol=1e-12)

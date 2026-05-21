@@ -6,6 +6,8 @@ import numpy as np
 from .ft import xi2pk_along_axis, pk2xi_along_axis, paired_k_from_r
 from .grids import validate_grids
 from .profiles import Profile
+from .kernels import xi_1h_cs, xi_1h_ss, xi_2h_cc, P_2h_cs, P_2h_ss
+from .result import ClusteringResult
 
 
 class HaloModel:
@@ -97,3 +99,84 @@ class HaloModel:
         self.u_s_k = u_s_k
         self.lambda_ss_r = lambda_ss_r
         self.P_hh_k = P_hh_k
+
+    def number_densities(self, hod):
+        """Return (n_c, n_s, n_g) for this HOD."""
+        N_c = hod.N_c(self.logM)
+        N_s = hod.N_s(self.logM)
+        n_c = float(np.trapezoid(self.dn_dlogM * N_c, self.logM))
+        n_s = float(np.trapezoid(self.dn_dlogM * N_s, self.logM))
+        return n_c, n_s, n_c + n_s
+
+    def galaxy_clustering(self, hod):
+        """Totals and per-component decomposition (in both r and k)."""
+        N_c = hod.N_c(self.logM)
+        N_s = hod.N_s(self.logM)
+        NcNs = hod.NcNs(self.logM)
+        NsNs_m1 = hod.NsNs_minus_1(self.logM)
+
+        n_c, n_s, n_g = self.number_densities(hod)
+        f_c = n_c / n_g if n_g > 0 else 0.0
+        f_s = n_s / n_g if n_g > 0 else 0.0
+
+        # 1h terms in r-space
+        xi_1cs = xi_1h_cs(self.logM, self.dn_dlogM, NcNs, self.u_s_r, n_c=n_c, n_s=n_s)
+        xi_1ss = xi_1h_ss(self.logM, self.dn_dlogM, NsNs_m1, self.lambda_ss_r, n_s=n_s)
+
+        # 2h_cc in r-space
+        xi_2cc = xi_2h_cc(self.logM, self.dn_dlogM, N_c, self.xi_hh, n_c=n_c)
+
+        # 2h cs / ss in k-space
+        P_2cs = P_2h_cs(self.logM, self.dn_dlogM, N_c, N_s, self.u_s_k, self.P_hh_k,
+                        n_c=n_c, n_s=n_s)
+        P_2ss = P_2h_ss(self.logM, self.dn_dlogM, N_s, self.u_s_k, self.P_hh_k, n_s=n_s)
+
+        # FT each component to fill out the other domain
+        _, P_1cs = xi2pk_along_axis(self.r, xi_1cs)
+        _, P_1ss = xi2pk_along_axis(self.r, xi_1ss)
+        _, P_2cc = xi2pk_along_axis(self.r, xi_2cc)
+        _, xi_2cs = pk2xi_along_axis(self.k, P_2cs)
+        _, xi_2ss = pk2xi_along_axis(self.k, P_2ss)
+
+        # regrid onto user's k/r if mcfit's paired grids differ
+        P_1cs = self._regrid_k(P_1cs)
+        P_1ss = self._regrid_k(P_1ss)
+        P_2cc = self._regrid_k(P_2cc)
+        xi_2cs = self._regrid_r(xi_2cs)
+        xi_2ss = self._regrid_r(xi_2ss)
+
+        xi_gg = (
+            f_c ** 2 * xi_2cc
+            + 2.0 * f_c * f_s * (xi_1cs + xi_2cs)
+            + f_s ** 2 * (xi_1ss + xi_2ss)
+        )
+        P_gg = (
+            f_c ** 2 * P_2cc
+            + 2.0 * f_c * f_s * (P_1cs + P_2cs)
+            + f_s ** 2 * (P_1ss + P_2ss)
+        )
+
+        return ClusteringResult(
+            r=self.r, k=self.k,
+            n_c=n_c, n_s=n_s, n_g=n_g, f_c=f_c, f_s=f_s,
+            xi_gg=xi_gg,
+            xi_1h_cs=xi_1cs, xi_1h_ss=xi_1ss,
+            xi_2h_cc=xi_2cc, xi_2h_cs=xi_2cs, xi_2h_ss=xi_2ss,
+            P_gg=P_gg,
+            P_1h_cs=P_1cs, P_1h_ss=P_1ss,
+            P_2h_cc=P_2cc, P_2h_cs=P_2cs, P_2h_ss=P_2ss,
+        )
+
+    def _regrid_k(self, arr):
+        """If FT returned a paired k-grid different from self.k, log-log interpolate."""
+        paired = paired_k_from_r(self.r)
+        if paired.size == self.k.size and np.allclose(paired, self.k):
+            return arr
+        return np.interp(np.log(self.k), np.log(paired), arr)
+
+    def _regrid_r(self, arr):
+        from .ft import paired_r_from_k
+        paired = paired_r_from_k(self.k)
+        if paired.size == self.r.size and np.allclose(paired, self.r):
+            return arr
+        return np.interp(np.log(self.r), np.log(paired), arr)
