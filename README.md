@@ -36,7 +36,7 @@ res.n_g, res.xi_gg, res.P_gg
 res.xi_1h_cs, res.xi_1h_ss, res.xi_2h_cc, res.xi_2h_cs, res.xi_2h_ss
 ```
 
-See `examples/demo.ipynb` for a complete end-to-end example.
+See `examples/demo.ipynb` for a self-contained end-to-end example using toy ingredients (no external data needed).
 
 ## Concepts
 
