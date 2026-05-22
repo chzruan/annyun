@@ -176,3 +176,13 @@ def test_linear_bias_limit_large_r(cosmo):
     np.testing.assert_allclose(
         res.xi_gg[large_r_mask], expected[large_r_mask], rtol=0.05
     )
+
+
+def test_halo_model_warns_on_nan_in_dn(small_inputs):
+    bad = small_inputs.copy()
+    dn = small_inputs["dn_dlogM"].copy()
+    dn[2] = np.nan
+    bad["dn_dlogM"] = dn
+    profile = NFWProfile(c_model="duffy08", halo_def="200m")
+    with pytest.warns(UserWarning, match="NaN"):
+        HaloModel(profile=profile, **bad)

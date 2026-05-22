@@ -44,6 +44,8 @@ class HaloModel:
             raise TypeError("profile must be an annyun.Profile instance")
         if np.any(dn_dlogM < 0):
             warnings.warn("dn_dlogM has negative entries", UserWarning, stacklevel=2)
+        if np.any(np.isnan(dn_dlogM)):
+            warnings.warn("dn_dlogM has NaN entries", UserWarning, stacklevel=2)
 
         # symmetrize xi_hh
         sym = 0.5 * (xi_hh + xi_hh.transpose(1, 0, 2))
