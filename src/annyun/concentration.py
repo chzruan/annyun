@@ -28,8 +28,11 @@ def duffy08(M, z, cosmo, halo_def="200m"):
 def ludlow(M, z, cosmo):
     """Ludlow+2016 c(M, z).
 
-    Uses an internal sigma(M, z) fit; assumes a Planck-like power spectrum.
-    `cosmo` accepted for API uniformity (currently unused).
+    Uses a hard-coded Planck-like sigma(M, z) fit and IS COSMOLOGY-INDEPENDENT
+    by construction. The `cosmo` argument is accepted for API uniformity but
+    not used. If your simulation uses a non-Planck cosmology and you need a
+    cosmology-aware c-M relation, use `duffy08` instead (whose coefficients
+    are also fixed but published per halo definition).
     """
     M = np.asarray(M, dtype=float)
     delta_sc = 1.686
