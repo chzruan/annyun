@@ -20,6 +20,11 @@ class Profile(ABC):
     Implementations expose `u_r(r, logM, z, cosmo)` returning shape (N_M, N_r),
     and `u_k(k, logM, z, cosmo)` returning shape (N_M, N_k). Both are
     dimensionless (in h-unit volumes).
+
+    Note: the methods take (z, cosmo) rather than pre-computed (c, R_h) arrays.
+    Subclasses are responsible for calling `self.c_and_R(logM, z, cosmo)`
+    internally to obtain concentration and halo radius. This keeps HaloModel
+    free of profile-internal parameters.
     """
 
     @abstractmethod
