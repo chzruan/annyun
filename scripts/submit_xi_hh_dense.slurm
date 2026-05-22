@@ -1,7 +1,7 @@
 #!/bin/bash -l
 #SBATCH --job-name=annyun_xi_hh_dense
 #SBATCH --partition=cosma8-serial
-#SBATCH --account=dp203
+#SBATCH --account=dp004
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
