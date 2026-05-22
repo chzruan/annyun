@@ -158,3 +158,77 @@ def test_populate_centrals_only_high_M_limit(cosmo, profile):
                       box_size=1024.0, rng=np.random.default_rng(0))
     assert (out["gtype"] == 0).sum() == 3
     assert (out["gtype"] == 1).sum() == 0
+
+
+def test_populate_radial_profile_matches_nfw(cosmo, profile):
+    """Histogram of satellite r/R_h matches analytic NFW PDF."""
+    from annyun._nfw_sampler import _mu
+
+    big_hod = ZhengHOD(logMcut=11.0, logM1=11.5, alpha=1.0, sigma=0.1)
+    halos = {
+        "x": np.array([500.0]),
+        "y": np.array([500.0]),
+        "z": np.array([500.0]),
+        "Mtot": np.array([1e15]),
+    }
+    out = populate_hod(halos, big_hod, profile, cosmo, z=0.25,
+                      box_size=1024.0, rng=np.random.default_rng(0))
+    sats = out["gtype"] == 1
+    dx = out["x"][sats] - 500.0
+    dy = out["y"][sats] - 500.0
+    dz = out["z"][sats] - 500.0
+    r_sat = np.sqrt(dx * dx + dy * dy + dz * dz)
+    assert r_sat.size > 1_000, f"only {r_sat.size} satellites; HOD too weak"
+
+    c, R_h = profile.c_and_R(np.array([np.log10(1e15)]), 0.25, cosmo)
+    c_val, R_h_val = float(c[0]), float(R_h[0])
+
+    n_bins = 30
+    y_edges = np.linspace(0.0, 1.0, n_bins + 1)
+    obs, _ = np.histogram(r_sat / R_h_val, bins=y_edges)
+    F_lo = _mu(y_edges[:-1] * c_val) / _mu(c_val)
+    F_hi = _mu(y_edges[1:] * c_val) / _mu(c_val)
+    expected = r_sat.size * (F_hi - F_lo)
+    nonzero = expected > 0
+    chi2 = np.sum((obs[nonzero] - expected[nonzero]) ** 2 / expected[nonzero])
+    dof = nonzero.sum() - 1
+    upper = dof + 3 * np.sqrt(2 * dof)
+    assert chi2 < upper, (
+        f"NFW radial chi2={chi2:.1f} > 3sigma upper {upper:.1f} (dof={dof})"
+    )
+
+
+def test_populate_isotropy(cosmo, profile):
+    """Satellite directions on a unit sphere are isotropic."""
+    big_hod = ZhengHOD(logMcut=11.0, logM1=11.5, alpha=1.0, sigma=0.1)
+    halos = {
+        "x": np.array([500.0]),
+        "y": np.array([500.0]),
+        "z": np.array([500.0]),
+        "Mtot": np.array([1e15]),
+    }
+    out = populate_hod(halos, big_hod, profile, cosmo, z=0.25,
+                      box_size=1024.0, rng=np.random.default_rng(0))
+    sats = out["gtype"] == 1
+    dx = out["x"][sats] - 500.0
+    dy = out["y"][sats] - 500.0
+    dz = out["z"][sats] - 500.0
+    r = np.sqrt(dx * dx + dy * dy + dz * dz)
+    nx, ny, nz = dx / r, dy / r, dz / r
+
+    n_sat = r.size
+    sigma_mean = 1.0 / np.sqrt(n_sat)
+    assert abs(nx.mean()) < 5 * sigma_mean
+    assert abs(ny.mean()) < 5 * sigma_mean
+    assert abs(nz.mean()) < 5 * sigma_mean
+
+    mu = nz
+    phi = np.arctan2(ny, nx) + np.pi
+    mu_edges = np.array([-1.0, -1.0 / 3.0, 1.0 / 3.0, 1.0])
+    phi_edges = np.linspace(0.0, 2.0 * np.pi, 5)
+    counts, _, _ = np.histogram2d(mu, phi, bins=[mu_edges, phi_edges])
+    expected = n_sat / 12.0
+    chi2 = np.sum((counts.flatten() - expected) ** 2 / expected)
+    dof = 11
+    upper = dof + 5 * np.sqrt(2 * dof)
+    assert chi2 < upper, f"isotropy chi2={chi2:.1f} > 5sigma upper {upper:.1f}"
