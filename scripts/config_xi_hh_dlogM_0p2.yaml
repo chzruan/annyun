@@ -1,0 +1,20 @@
+# xi_hh(r | log10M1, log10M2) measurement config — Delta logM = 0.20.
+#
+# Used by `scripts/submit_xi_hh_dense.slurm` (annyun) which calls
+# `halocat/scripts/measure_xi_hh.py --config <this file>` with --overwrite,
+# regenerating xi_hh.hdf5 for LCDM imodel=0 ibox=1..10 at z=0.25.
+#
+# Replaces the default 4-bin (Delta logM = 0.5) grid in halocat.config.MASS_BINS,
+# which carried ~7-15% binning systematics in the annyun mock-vs-theory test.
+
+r_binning:
+  kind: log
+  r_min: 0.30
+  r_max: 120.30
+  nbins: 30
+
+mass_bins:
+  kind: linear        # linear in log10M
+  min: 12.4
+  max: 14.4
+  nbins: 10           # → bin width = 0.20 dex
