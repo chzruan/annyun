@@ -7,6 +7,8 @@ these in.
 
 import numpy as np
 
+from .halo_model import HaloModel
+
 
 def _fiducial_cosmo(gravity="LCDM", imodel=0):
     """Return an astropy FlatLambdaCDM built from halocat's fiducial θ."""
@@ -92,4 +94,129 @@ def annyun_ingredients_from_halocat(
         "dn_dlogM": dn_dlogM,
         "r": r_centers,
         "xi_hh": cube,
+    }
+
+
+def _measure_xi_gg_pycorr(positions, box_size, r_edges):
+    """Run pycorr to measure ξ(s) in a periodic box."""
+    from pycorr import TwoPointCorrelationFunction
+
+    x = positions["x"]
+    y = positions["y"]
+    z = positions["z"]
+    tpcf = TwoPointCorrelationFunction(
+        "s", (r_edges,),
+        data_positions1=[x, y, z],
+        boxsize=box_size,
+        position_type="xyz",
+    )
+    sepavg = tpcf.sepavg(axis=0)
+    return sepavg, tpcf.corr
+
+
+def _interp_log_log(x_out, x_in, y_in):
+    """Linear-in-log-x interpolation (allows negative y values; uses np.interp)."""
+    return np.interp(np.log(x_out), np.log(x_in), y_in)
+
+
+def run_consistency(
+    gravity="LCDM",
+    redshift=0.25,
+    imodel=0,
+    iboxes=range(1, 11),
+    hod=None,
+    profile=None,
+    r_edges_pycorr=None,
+    seed=0,
+):
+    """Compare mock ξ_gg from populate_hod against annyun's theory ξ_gg.
+
+    Parameters
+    ----------
+    hod, profile : required annyun instances.
+    r_edges_pycorr : optional (N_r+1,) array of pycorr bin edges.
+        Default: log-spaced 0.1..63 Mpc/h with 33 edges.
+
+    Returns
+    -------
+    dict with:
+      'r'             : (N_r,)       — annyun's r grid; mock interpolated onto it
+      'theory_xi_gg'  : (N_r,)
+      'mock_xi_gg'    : (N_box, N_r)
+      'mock_mean'     : (N_r,)
+      'mock_sem'      : (N_r,)
+      'pass_mask'     : (N_r,) bool — |mean − theory| < 2·sem
+    """
+    from halocat import config as hc_config
+    from halocat.io import read_halo_hdf5
+
+    from .populate import populate_hod
+
+    iboxes = list(iboxes)
+
+    if hod is None or profile is None:
+        raise ValueError("hod and profile are required")
+
+    if r_edges_pycorr is None:
+        r_edges_pycorr = np.logspace(-1, np.log10(63.0), 33)
+
+    cosmo = _fiducial_cosmo(gravity=gravity, imodel=imodel)
+
+    # --- Theory ---
+    ingr = annyun_ingredients_from_halocat(
+        gravity=gravity, redshift=redshift, imodel=imodel, iboxes=iboxes,
+    )
+    hm = HaloModel(
+        cosmo=cosmo, z=redshift, profile=profile,
+        logM=ingr["logM"], dn_dlogM=ingr["dn_dlogM"],
+        r=ingr["r"], xi_hh=ingr["xi_hh"],
+    )
+    theory_res = hm.galaxy_clustering(hod)
+    theory_xi = theory_res.xi_gg
+    r_out = hm.r
+
+    # --- Mock loop ---
+    box_size = float(hc_config.BOX_SIZE)
+    logM_floor = float(ingr["logM"].min() - 0.5 * np.diff(ingr["logM"])[0])
+
+    n_box = len(iboxes)
+    n_r = r_out.size
+    mock_xi = np.zeros((n_box, n_r))
+    for b, ibox in enumerate(iboxes):
+        path = f"{hc_config.get_output_dir(gravity, redshift, imodel, ibox)}/halo.hdf5"
+        data = read_halo_hdf5(path)
+        mass = np.asarray(data[hc_config.MASS_COLUMN])
+        sel = mass >= 10.0 ** logM_floor
+        halos = {
+            "x": np.asarray(data["x"])[sel],
+            "y": np.asarray(data["y"])[sel],
+            "z": np.asarray(data["z"])[sel],
+            "Mtot": mass[sel],
+        }
+        rng = np.random.default_rng(seed + ibox)
+        gals = populate_hod(
+            halos, hod, profile, cosmo, z=redshift,
+            box_size=box_size, rng=rng,
+        )
+        if gals["x"].size < 2:
+            raise RuntimeError(f"ibox={ibox}: too few galaxies ({gals['x'].size})")
+        sep_pycorr, xi_pycorr = _measure_xi_gg_pycorr(
+            gals, box_size, r_edges_pycorr,
+        )
+        mock_xi[b] = _interp_log_log(r_out, sep_pycorr, xi_pycorr)
+
+    mock_mean = mock_xi.mean(axis=0)
+    if n_box > 1:
+        mock_sem = mock_xi.std(axis=0, ddof=1) / np.sqrt(n_box)
+    else:
+        mock_sem = np.full_like(mock_mean, np.inf)
+    pass_mask = np.abs(mock_mean - theory_xi) < 2.0 * mock_sem
+
+    return {
+        "r": r_out,
+        "theory_xi_gg": theory_xi,
+        "mock_xi_gg": mock_xi,
+        "mock_mean": mock_mean,
+        "mock_sem": mock_sem,
+        "pass_mask": pass_mask,
     }
