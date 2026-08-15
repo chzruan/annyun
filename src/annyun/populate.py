@@ -103,7 +103,7 @@ def populate_hod(
     lam_s = np.asarray(hod.N_s(logM), dtype=float)
     if p_c.shape != (n_h,) or lam_s.shape != (n_h,):
         raise ValueError("hod.N_c and hod.N_s must return arrays matching halo mass shape")
-    if np.any(~np.isfinite(p_c)) or np.any(~np.isfinite(lam_s)):
+    if not np.all(np.isfinite(p_c)) or not np.all(np.isfinite(lam_s)):
         raise ValueError("hod.N_c and hod.N_s must be finite")
     if np.any((p_c < 0.0) | (p_c > 1.0)):
         raise ValueError("hod.N_c must be in [0, 1]")
@@ -116,15 +116,10 @@ def populate_hod(
 
     # --- Centrals ---
     # Preserve E[N_c] while enforcing central presence for every satellite halo.
+    # This sampler realizes the default moment convention whatever the HOD
+    # declares, so its feasibility constraint is checked unconditionally.
+    hod.check_realizable(logM, N_c=p_c, N_s=lam_s)
     p_sat_nonzero = -np.expm1(-lam_s)
-    infeasible = p_sat_nonzero > p_c + 1e-12
-    if np.any(infeasible):
-        first = int(np.flatnonzero(infeasible)[0])
-        raise ValueError(
-            "HOD cannot realize both E[N_c] and E[N_c N_s]=E[N_s] with "
-            "Poisson satellites: P(N_s>0) exceeds N_c for at least one halo "
-            f"(index {first}, N_c={p_c[first]:.3g}, N_s={lam_s[first]:.3g})"
-        )
     p_sat_zero = np.exp(-lam_s)
     p_c_given_no_sat = np.divide(
         p_c - p_sat_nonzero,
@@ -208,7 +203,7 @@ def populate_hod(
         )
         if velocity_halo.shape != (n_h, 3):
             raise ValueError("halo vx, vy, and vz must match the halo mass shape")
-        if np.any(~np.isfinite(velocity_halo)):
+        if not np.all(np.isfinite(velocity_halo)):
             raise ValueError("halo vx, vy, and vz must be finite")
 
         unique_logM, inverse = np.unique(logM, return_inverse=True)

@@ -83,3 +83,51 @@ def test_zheng_rejects_invalid_parameters(kwargs, match):
     params.update(kwargs)
     with pytest.raises(ValueError, match=match):
         ZhengHOD(**params)
+
+
+# --------------------------------------------------------------------- #
+# realizability of the default moment convention
+# --------------------------------------------------------------------- #
+
+def test_check_realizable_accepts_a_feasible_hod(zheng):
+    zheng.check_realizable(np.linspace(11.0, 15.0, 64))
+
+
+def test_check_realizable_rejects_satellites_without_centrals():
+    class SatellitesWithoutCentrals(HOD):
+        def N_c(self, logM):
+            return np.full_like(np.asarray(logM, dtype=float), 0.01)
+
+        def N_s(self, logM):
+            return np.full_like(np.asarray(logM, dtype=float), 2.0)
+
+    with pytest.raises(ValueError, match="cannot realize"):
+        SatellitesWithoutCentrals().check_realizable(np.array([13.0, 13.5]))
+
+
+def test_check_realizable_names_the_offending_mass():
+    class Marginal(HOD):
+        def N_c(self, logM):
+            return np.where(np.asarray(logM, dtype=float) < 13.5, 1.0, 0.0)
+
+        def N_s(self, logM):
+            return np.full_like(np.asarray(logM, dtype=float), 0.5)
+
+    with pytest.raises(ValueError, match=r"log10M=13\.5"):
+        Marginal().check_realizable(np.array([13.0, 13.5, 14.0]))
+
+
+def test_check_realizable_accepts_precomputed_occupations(zheng):
+    logM = np.linspace(11.0, 15.0, 32)
+    zheng.check_realizable(logM, N_c=zheng.N_c(logM), N_s=zheng.N_s(logM))
+
+
+def test_uses_default_pair_moments_detects_overrides(zheng):
+    assert zheng.uses_default_pair_moments()
+
+    class CustomMoments(ZhengHOD):
+        def NcNs(self, logM):
+            return np.zeros_like(np.asarray(logM, dtype=float))
+
+    custom = CustomMoments(logMcut=12.0, logM1=13.5, alpha=1.0, sigma=0.3)
+    assert not custom.uses_default_pair_moments()
