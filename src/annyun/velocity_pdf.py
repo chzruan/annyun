@@ -20,12 +20,43 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import special
 
-from .velocity_moments import LOSVelocityMoments
+from .velocity import LOSVelocityMoments
 
 
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 InvalidMomentPolicy = Literal["raise", "gaussian"]
+
+
+_KVE_ASYMPTOTIC_MIN = 1.0e6
+
+
+def _log_kve_one(argument: FloatArray) -> FloatArray:
+    """Return ``log(exp(z) * K_1(z))`` for any positive ``z``.
+
+    ``scipy.special.kve`` returns NaN above ``z ~ 1.1e9``, and the NIG argument
+    ``alpha * radius`` is of order ``zeta = 9 / (3*gamma2 - 4*gamma1**2)``,
+    which diverges exactly as the matched moments approach Gaussian. Evaluating
+    the density there is not an edge case: it is what large separations look
+    like. Above ``1e6`` the standard large-argument expansion is already exact
+    to double precision -- its first neglected term is ``O(1e-19)`` relative --
+    so use it and keep the density defined instead of failing.
+    """
+    z = np.asarray(argument, dtype=float)
+    small = z <= _KVE_ASYMPTOTIC_MIN
+    exact_argument = np.where(small, z, _KVE_ASYMPTOTIC_MIN)
+    series_argument = np.where(small, _KVE_ASYMPTOTIC_MIN, z)
+    series = (
+        1.0
+        + 3.0 / (8.0 * series_argument)
+        - 15.0 / (128.0 * series_argument**2)
+        + 105.0 / (1024.0 * series_argument**3)
+    )
+    return np.where(
+        small,
+        np.log(special.kve(1.0, exact_argument)),
+        0.5 * np.log(np.pi / (2.0 * series_argument)) + np.log(series),
+    )
 
 
 def _broadcast_finite(
@@ -45,7 +76,7 @@ def _broadcast_finite(
         for name, array in zip(names, arrays)
     }
     for name, array in output.items():
-        if np.any(~np.isfinite(array)):
+        if not np.all(np.isfinite(array)):
             raise ValueError(f"{name} must contain only finite values")
     return output
 
@@ -191,10 +222,10 @@ def nig_parameters_from_moments(
             delta_values * beta_values / gamma_values
         )
         if (
-            np.any(~np.isfinite(alpha_values))
-            or np.any(~np.isfinite(beta_values))
-            or np.any(~np.isfinite(delta_values))
-            or np.any(~np.isfinite(location_values))
+            not np.all(np.isfinite(alpha_values))
+            or not np.all(np.isfinite(beta_values))
+            or not np.all(np.isfinite(delta_values))
+            or not np.all(np.isfinite(location_values))
             or np.any(alpha_values <= np.abs(beta_values))
             or np.any(delta_values <= 0.0)
         ):
@@ -257,9 +288,9 @@ def gaussian_pdf(
         np.asarray(mean, dtype=float),
         np.asarray(variance, dtype=float),
     )
-    if np.any(~np.isfinite(velocity_array)) or np.any(~np.isfinite(mean_array)):
+    if not np.all(np.isfinite(velocity_array)) or not np.all(np.isfinite(mean_array)):
         raise ValueError("velocity and mean must contain only finite values")
-    if np.any(~np.isfinite(variance_array)) or np.any(variance_array <= 0.0):
+    if not np.all(np.isfinite(variance_array)) or np.any(variance_array <= 0.0):
         raise ValueError("Gaussian variance must be finite and strictly positive")
     standard_deviation = np.sqrt(variance_array)
     standardized = (velocity_array - mean_array) / standard_deviation
@@ -298,7 +329,7 @@ def nig_pdf(velocity: ArrayLike, parameters: NIGParameters) -> FloatArray:
         nig_mask,
         gaussian_mask,
     ) = arrays
-    if np.any(~np.isfinite(velocity_array)):
+    if not np.all(np.isfinite(velocity_array)):
         raise ValueError("velocity must contain only finite values")
     output = np.full(velocity_array.shape, np.nan, dtype=float)
     gaussian_bool = gaussian_mask.astype(bool)
@@ -315,21 +346,32 @@ def nig_pdf(velocity: ArrayLike, parameters: NIGParameters) -> FloatArray:
         delta_values = delta[nig_bool]
         displacement = velocity_array[nig_bool] - location[nig_bool]
         rho_values = beta_values / alpha_values
-        gamma_values = alpha_values * np.sqrt(1.0 - rho_values**2)
+        root = np.sqrt(1.0 - rho_values**2)
         radius = np.sqrt(delta_values**2 + displacement**2)
         argument = alpha_values * radius
-        # kve(1, x) = exp(x) K_1(x), avoiding underflow in the NIG tails.
+        # The exponent is delta*gamma + beta*(x - mu) - alpha*radius. Written
+        # that way it subtracts two terms that are each of order
+        # zeta = delta*gamma = 9 / (3*gamma2 - 4*gamma1**2) while their sum is
+        # O(1), so it loses precision exactly as the moments approach Gaussian
+        # and zeta diverges. The difference is algebraically a square over a
+        # sum of positive terms, which cancels nothing and holds at any zeta:
+        #     alpha * (delta*root + rho*d - sqrt(delta**2 + d**2))
+        #   = -alpha * (d*root - rho*delta)**2
+        #     / (rho*d + delta*root + sqrt(delta**2 + d**2))
+        exponent = -alpha_values * (displacement * root - rho_values * delta_values) ** 2 / (
+            rho_values * displacement + delta_values * root + radius
+        )
+        # log(exp(z) K_1(z)) - z is the underflow-safe way to write log K_1,
+        # and the exponent above already absorbed the -z.
         log_density = (
             np.log(alpha_values)
             + np.log(delta_values)
             - np.log(np.pi)
-            + delta_values * gamma_values
-            + beta_values * displacement
-            + np.log(special.kve(1.0, argument))
-            - argument
+            + exponent
+            + _log_kve_one(argument)
             - np.log(radius)
         )
         output[nig_bool] = np.exp(log_density)
-    if np.any(~np.isfinite(output)) or np.any(output < 0.0):
+    if not np.all(np.isfinite(output)) or np.any(output < 0.0):
         raise ValueError("NIG density evaluation produced invalid values")
     return output

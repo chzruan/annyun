@@ -148,3 +148,84 @@ def test_nig_density_reflects_when_odd_moments_are_reversed():
         rtol=3e-14,
         atol=3e-14,
     )
+
+
+# --------------------------------------------------------------------- #
+# conditioning of the NIG density as the moments approach Gaussian
+# --------------------------------------------------------------------- #
+
+def _matched(gamma1, gamma2, velocity, variance=1.0e4):
+    from annyun.velocity_pdf import nig_parameters_from_moments
+
+    return nig_parameters_from_moments(
+        mean=np.zeros_like(velocity),
+        c2=np.full_like(velocity, variance),
+        c3=np.full_like(velocity, gamma1 * variance**1.5),
+        c4=np.full_like(velocity, (gamma2 + 3.0) * variance**2),
+    )
+
+
+def test_nig_density_approaches_the_gaussian_without_a_numerical_floor():
+    """The NIG argument grows like zeta = 9 / (3*gamma2 - 4*gamma1**2).
+
+    Written as ``delta*gamma + beta*d - alpha*radius`` the exponent subtracts
+    two terms of order zeta whose difference is O(1), and ``scipy``'s ``kve``
+    returns NaN above an argument of ~1.1e9, so near-Gaussian bins used to lose
+    precision and then fail outright.
+    """
+    from scipy.stats import norm
+    from annyun.velocity_pdf import nig_pdf
+
+    velocity = np.linspace(-400.0, 400.0, 201)
+    gaussian = norm.pdf(velocity, 0.0, 100.0)
+    previous = np.inf
+    for gamma2 in (1.0e-3, 1.0e-5, 1.0e-7, 1.0e-9):
+        density = nig_pdf(velocity, _matched(0.0, gamma2, velocity))
+        assert np.all(np.isfinite(density))
+        error = np.max(np.abs(density - gaussian)) / gaussian.max()
+        # The residual is the physical gamma2/8 shape difference, not noise.
+        assert error == pytest.approx(gamma2 / 8.0, rel=0.05)
+        assert error < previous
+        previous = error
+
+
+def test_nig_density_stays_finite_far_into_the_gaussian_limit():
+    from scipy.stats import norm
+    from annyun.velocity_pdf import nig_pdf
+
+    velocity = np.linspace(-400.0, 400.0, 201)
+    gaussian = norm.pdf(velocity, 0.0, 100.0)
+    for gamma2 in (1.0e-11, 1.0e-13):
+        density = nig_pdf(velocity, _matched(0.0, gamma2, velocity))
+        assert np.all(np.isfinite(density))
+        np.testing.assert_allclose(density, gaussian, rtol=1e-12, atol=1e-300)
+
+
+@pytest.mark.parametrize(
+    "gamma1, gamma2",
+    [(0.8, 2.0), (0.5, 1.5), (0.1, 0.3), (0.01, 0.02), (1.0e-3, 2.0e-3)],
+)
+def test_nig_density_matches_scipy_norminvgauss(gamma1, gamma2):
+    from scipy.stats import norminvgauss
+    from annyun.velocity_pdf import nig_pdf
+
+    velocity = np.linspace(-400.0, 400.0, 201)
+    parameters = _matched(gamma1, gamma2, velocity)
+    alpha, beta, delta, location = (
+        float(np.asarray(getattr(parameters, name))[0])
+        for name in ("alpha", "beta", "delta", "location")
+    )
+    reference = norminvgauss.pdf(
+        velocity, alpha * delta, beta * delta, loc=location, scale=delta
+    )
+    np.testing.assert_allclose(nig_pdf(velocity, parameters), reference, rtol=1e-11)
+
+
+def test_log_kve_matches_scipy_below_the_asymptotic_switch():
+    from scipy import special
+    from annyun.velocity_pdf import _log_kve_one
+
+    z = np.geomspace(1.0e-3, 1.0e9, 400)
+    np.testing.assert_allclose(
+        _log_kve_one(z), np.log(special.kve(1.0, z)), rtol=1e-13
+    )
