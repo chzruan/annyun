@@ -1,0 +1,1418 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% BASIC SETUP
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\documentclass[fleqn,usenatbib]{mnras}
+
+\usepackage{newtxtext}
+\usepackage[T1]{fontenc}
+\usepackage{ae,aecompl}
+\usepackage[utf8]{inputenc}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% PACKAGES
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{mathtools}
+\usepackage{bm}
+\usepackage{physics}
+\usepackage{mathrsfs}
+\usepackage{extarrows}
+\usepackage[british]{babel}
+\usepackage{graphicx}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{ragged2e}
+\usepackage{makecell}
+\usepackage[normalem]{ulem}
+\usepackage{fontawesome}
+\usepackage{cuted}
+\hypersetup{hypertexnames=false}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% REUSABLE COMMANDS
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\definecolor{orcidlogocol}{HTML}{A6CE39}
+\definecolor{lightseagreen}{rgb}{0.13,0.70,0.67}
+\definecolor{palatinate}{RGB}{104,36,109}
+
+\newcommand{\orcid}[1]{%
+  \href{https://orcid.org/#1}{%
+    \textcolor{orcidlogocol}{\raisebox{0.15ex}{\scriptsize\textsf{\textbf{iD}}}}}%
+}
+\newcommand{\revision}[1]{\textcolor{red}{#1}}
+\newcommand{\Ruan}[1]{\textcolor{magenta}{[\textbf{Ruan}: #1]}}
+\newcommand{\figsource}[1]{%
+  \,\href{#1}{\textcolor{MidnightBlue}{\faGithub}}%
+}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% PAPER-SPECIFIC NOTATION
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\newcommand{\Nc}{N_{\mathrm c}}
+\newcommand{\Ns}{N_{\mathrm s}}
+\newcommand{\ngal}{n_{\mathrm g}}
+\newcommand{\nc}{n_{\mathrm c}}
+\newcommand{\ns}{n_{\mathrm s}}
+\newcommand{\oneh}{\mathrm{1h}}
+\newcommand{\twoh}{\mathrm{2h}}
+\newcommand{\vr}{v_{\mathrm r}}
+\newcommand{\vt}{v_{\mathrm t}}
+\newcommand{\vlos}{v_{\parallel}}
+\newcommand{\xihh}{\xi_{\mathrm{hh}}}
+\newcommand{\xigg}{\xi_{\mathrm{gg}}}
+\newcommand{\Phh}{P_{\mathrm{hh}}}
+\newcommand{\Pgg}{P_{\mathrm{gg}}}
+\newcommand{\us}{u_{\mathrm s}}
+\newcommand{\usk}{\widetilde u_{\mathrm s}}
+\newcommand{\lambdass}{\lambda_{\mathrm{ss}}}
+\newcommand{\sigc}{\sigma^2_{\mathrm c}}
+\newcommand{\sigs}{\sigma^2_{\mathrm s}}
+\newcommand{\Sxy}{\Sigma^2_{XY}}
+\newcommand{\massmeasure}{\mathrm{d}\mu_M}
+\newcommand{\pairset}{\mathcal{A}}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% TITLE PAGE
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\title[\textsc{annyun}: galaxy clustering and pairwise velocities]
+{\textsc{annyun}: a modular halo model for galaxy clustering and pairwise
+velocities}
+
+\author[C.-Z. Ruan]{
+Cheng-Zong Ruan$^{1}$\thanks{E-mail: cheng-zong.ruan@durham.ac.uk}\\
+$^{1}$Institute for Computational Cosmology, Department of Physics,
+Durham University, South Road, Durham DH1 3LE, UK
+}
+
+\date{Accepted XXX. Received YYY; in original form ZZZ}
+\pubyear{2026}
+
+\begin{document}
+\label{firstpage}
+\pagerange{\pageref{firstpage}--\pageref{lastpage}}
+\maketitle
+
+\begin{abstract}
+We present \textsc{annyun}, a modular halo-model framework that maps
+user-supplied halo statistics into real- and redshift-space galaxy clustering.
+The inputs are an explicit $\mathrm d n/\mathrm d\log_{10}M$, a mass-resolved
+halo correlation function, conditional halo pairwise velocity moments, a halo
+occupation distribution (HOD), satellite profiles and central/satellite
+residual velocity variances.  One shared ordered-pair layer then predicts the
+galaxy two-point correlation and power spectrum, actual pair densities, and
+radial/transverse velocity moments through fourth order.  Conditional central
+moments are converted to raw-moment densities before mass, pair-channel and
+one-/two-halo mixing; this retains the variance and higher moments generated
+between components with different streaming velocities.  We derive both a
+fast host-centre approximation and finite-satellite-profile tensor rotations.
+The moments are projected along the line of sight, matched to a
+normal-inverse-Gaussian velocity density, and inserted into a channel-aware
+plane-parallel streaming model for $\xi(s,\mu)$ and its multipoles.  The
+implementation keeps the actual-pair factor $1+\xi_{\rm hh}$ distinct from
+correlation excess and uses the HOD's supplied factorial moments.  Real-space
+clustering is checked against HOD-populated DEGRACE boxes.  In ten independent
+$\Lambda$CDM boxes at $z=0.25$, all 306 well-sampled all-galaxy two-halo
+density/moment cells over $15$--$100\,h^{-1}{\rm Mpc}$ agree within the combined
+$2\sigma$ uncertainty, while direct halo velocities favour the non-Gaussian
+closure over a Gaussian most strongly on $15$--$60\,h^{-1}{\rm Mpc}$.  This
+provides a single, normalization-consistent route from halo ingredients to
+galaxy clustering and redshift-space distortions.
+\end{abstract}
+
+\begin{keywords}
+galaxies: haloes -- galaxies: kinematics and dynamics --
+large-scale structure of Universe -- methods: analytical
+\end{keywords}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% BODY
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\section{Introduction}
+\label{sec:introduction}
+
+Redshift-space distortions encode the coherent and virial motions of galaxies
+and thereby provide a sensitive probe of structure growth.  In configuration
+space the exact streaming relation maps the real-space galaxy two-point
+correlation function into redshift space using the probability distribution of
+the line-of-sight relative velocity at fixed real-space separation
+\citep{Fisher1995}.  The accuracy of this mapping on non-linear scales is
+therefore controlled by two ingredients: the real-space pair density and the
+conditional pairwise velocity distribution.
+
+The halo model provides a physically interpretable organisation of these
+ingredients by separating pairs according to whether they occupy one or two
+haloes and whether each galaxy is central or satellite
+\citep{CooraySheth2002,BerlindWeinberg2002,ZhengEtAl2005}.  Earlier halo-based velocity studies
+showed that pairwise velocity dispersions are non-trivial mixtures of halo
+masses and galaxy pair types \citep{ShethEtAl2001,SlosarEtAl2006}.  More recent
+work has modelled halo velocity probability distributions directly and used
+them in streaming calculations \citep{ShirasakiEtAl2021}.  The modern halo
+streaming framework of \citet{RuanEtAl2026} instead treats the halo mass
+function, mass-resolved halo correlation function and conditional halo
+velocity moments as modular inputs that can be measured or emulated
+independently.
+
+Passing from halo-centre moments to galaxy moments is deceptively subtle.  A
+mean of conditional variances is not the variance of the mixture if different
+halo masses have different mean infall velocities.  Similarly, one-halo pairs
+have approximately zero mean while two-halo pairs stream inwards, so combining
+their central moments directly omits a positive between-component term.  The
+central--satellite contribution also contains two ordered channels, and an
+untracked factor of two changes both its density and its moment numerators.
+Finally, the velocity distribution is conditioned on actual pairs, which makes
+$1+\xihh$, rather than the correlation excess $\xihh$, the appropriate
+two-halo weight.
+
+In this paper we present the complete physics implemented by \textsc{annyun}.
+The framework takes the halo mass function, mass-resolved halo correlation and
+conditional halo velocity moments as modular inputs rather than deriving them
+from a particular cosmology.  At call time an HOD specifies mean occupations
+and factorial moments; normalized satellite profiles specify spatial offsets;
+and user-supplied residual velocity variances distinguish centrals from
+satellites.  The same mass-resolved pair kernels generate the real-space 2PCF,
+velocity moment densities and redshift-space streaming prediction.  This
+shared construction is the central design choice: it makes mass measure,
+exclusion, profile normalization and central--satellite factors identical in
+every observable.
+
+Our main new derivation is a raw-moment formulation through fourth order.  We
+also state the complete real-space clustering model, the HOD mock-population
+contract, the moment-matched normal-inverse-Gaussian (NIG) closure
+\citep{BarndorffNielsen1997}, and the pair-density streaming equation.  The
+implementation exposes a fast host-centre approximation and isotropic
+finite-satellite-profile rotations, and is tested against independently
+populated galaxy catalogues.
+
+Section~\ref{sec:definitions} defines the HOD, profiles, shared pair kernels
+and real-space clustering.  Sections~\ref{sec:residuals}--\ref{sec:geometry}
+derive galaxy velocity moments and finite-profile rotations.
+Section~\ref{sec:los} projects them along the line of sight, and
+Section~\ref{sec:streaming} constructs the NIG PDF and streaming-model 2PCF.
+Numerical data flow and mock population are described in
+Section~\ref{sec:implementation}; Section~\ref{sec:validation} presents the
+DEGRACE tests.  Distances are comoving $h^{-1}{\rm Mpc}$, halo masses are
+$h^{-1}M_\odot$, and velocities are in ${\rm km\,s^{-1}}$ unless stated
+otherwise.
+
+
+\section{Halo-model ingredients and real-space clustering}
+\label{sec:definitions}
+
+\subsection{Ordered pair kinematics}
+\label{subsec:kinematics}
+
+For an ordered pair from object 1 to object 2 we define
+\begin{equation}
+  \bm r = \bm x_2-\bm x_1,
+  \qquad
+  \Delta\bm v = \bm v_2-\bm v_1,
+  \qquad
+  \vr = \Delta\bm v\vdot\hat{\bm r}.
+  \label{eq:pair_convention}
+\end{equation}
+With this convention coherent infall gives a negative mean radial velocity.
+The transverse variable $\vt$ denotes one signed component in the plane
+orthogonal to $\hat{\bm r}$, not the magnitude of the two-dimensional
+transverse velocity.  Statistical isotropy makes every moment with an odd
+power of $\vt$ vanish after orientation averaging.
+
+At fixed separation we write the raw and central moments as
+\begin{align}
+  m_{pq} &\equiv \left\langle \vr^p\vt^q\right\rangle,
+  \label{eq:raw_definition}\\
+  c_{pq} &\equiv
+  \left\langle(\vr-m_{10})^p\vt^q\right\rangle,
+  \label{eq:central_definition}
+\end{align}
+where the transverse mean is zero.  The minimal second-order set is
+$\{m_{10},c_{20},c_{02}\}$; reconstruction of a one-dimensional
+line-of-sight velocity distribution through fourth order additionally requires
+$\{c_{30},c_{12},c_{40},c_{22},c_{04}\}$.
+
+\subsection{Mass coordinate and HOD}
+\label{subsec:hod}
+
+The explicit mass-integration coordinate is
+\begin{equation}
+  \massmeasure \equiv \mathrm{d}\log_{10}M,
+  \qquad
+  \phi(M) \equiv \frac{\mathrm{d}n}{\mathrm{d}\log_{10}M}.
+  \label{eq:mass_measure}
+\end{equation}
+No numerical value is used to infer whether a mass function is per unit mass,
+natural logarithm or base-10 logarithm.  The central and satellite number
+occupations can be supplied by any HOD object that exposes the required
+moments.  The included Zheng form \citep{ZhengEtAl2005} is
+\begin{align}
+  \langle\Nc\mid M\rangle
+  &=\frac{1}{2}\left[1+\operatorname{erf}\left(
+    \frac{\log_{10}M-\log_{10}M_{\rm cut}}
+         {\sqrt{2}\,\sigma_{\log M}}
+  \right)\right],
+  \label{eq:zheng_central}\\
+  \langle\Ns\mid M\rangle
+  &=\langle\Nc\mid M\rangle
+  \left(\frac{M-\kappa M_{\rm cut}}{M_1}\right)^\alpha
+  \Theta(M-\kappa M_{\rm cut}).
+  \label{eq:zheng_satellite}
+\end{align}
+The default stochastic contract assumes at most one central, satellite
+occupation conditioned consistently on that central, and a Poisson satellite
+factorial moment,
+\begin{equation}
+  \langle\Nc\Ns\mid M\rangle=\langle\Ns\mid M\rangle,
+  \qquad
+  \langle\Ns(\Ns-1)\mid M\rangle=\langle\Ns\mid M\rangle^2.
+  \label{eq:default_hod_moments}
+\end{equation}
+These are defaults of the HOD class, not assumptions inserted by the pair
+integrator: an alternative HOD may override either factorial moment.  The
+central and satellite number densities are
+\begin{align}
+  \nc &= \int \massmeasure\,\phi(M)\langle\Nc\mid M\rangle,
+  &
+  \ns &= \int \massmeasure\,\phi(M)\langle\Ns\mid M\rangle,
+  \nonumber\\
+  \ngal &= \nc+\ns.
+  \label{eq:number_densities}
+\end{align}
+We use $f_{\rm c}=\nc/\ngal$ and $f_{\rm s}=\ns/\ngal$ below.
+
+\subsection{Halo boundaries and satellite profiles}
+\label{subsec:profiles}
+
+For a spherical-overdensity halo of mass $M$, \textsc{annyun} defines the
+comoving radius
+\begin{equation}
+  R_\Delta(M,z)=\left[\frac{3M}
+  {4\pi\Delta\rho_{\rm ref}^{\rm com}(z)}\right]^{1/3}.
+  \label{eq:halo_radius}
+\end{equation}
+The supported references are the mean or critical density for $200{\rm m}$
+and $200{\rm c}$, or the redshift-dependent virial overdensity of
+\citet{BryanNorman1998}.  Halo masses, the HMF, $\xihh$ and the profile
+definition must refer to the same convention; the code cannot infer or repair
+a mismatch between user inputs.
+
+Profiles are interchangeable, but the included implementation is a truncated
+NFW number-density profile \citep{NavarroEtAl1997},
+\begin{align}
+  \us(r\mid M)
+  &=\frac{\Theta(R_\Delta-r)}
+  {4\pi r_{\rm s}^3\mu(c)\,x(1+x)^2},
+  \nonumber\\
+  x&=\frac{r}{r_{\rm s}},\qquad
+  \mu(c)=\ln(1+c)-\frac{c}{1+c},
+  \label{eq:nfw_profile}
+\end{align}
+where $r_{\rm s}=R_\Delta/c$.  The supplied concentration options follow
+\citet{DuffyEtAl2008} or the fit of \citet{LudlowEtAl2016}.  Satellite profiles
+are unit-normalised number-density profiles,
+
+\begin{equation}
+  \int \mathrm{d}^3x\,\us(\bm x\mid M)=1,
+  \qquad \usk(k=0\mid M)=1,
+  \label{eq:profile_normalisation}
+\end{equation}
+where $\usk$ is the analytic Fourier transform.  The same-halo
+satellite--satellite separation kernel is
+\begin{equation}
+  \lambdass(\bm r\mid M)=
+  \int \mathrm{d}^3x\,
+  \us(\bm x\mid M)\us(\bm x+\bm r\mid M).
+  \label{eq:ss_convolution}
+\end{equation}
+and is evaluated as the inverse transform of $\usk^2$.  Thus $\us$ has units
+of inverse volume, $\usk$ is dimensionless, and $\lambdass$ has units of
+inverse volume.
+
+\subsection{Ordered pair kernels}
+\label{subsec:pair_kernels}
+
+Let $X,Y\in\{\mathrm c,\mathrm s\}$ label the ordered galaxy types.  The
+mass-resolved one-halo kernels are
+\begin{align}
+  W_{cs}^{\oneh}(r,M)
+  &=\phi(M)\langle\Nc\Ns\mid M\rangle\us(r\mid M),
+  \label{eq:shared_onehalo_cs}\\
+  W_{sc}^{\oneh}(r,M)&=W_{cs}^{\oneh}(r,M),
+  \nonumber\\
+  W_{ss}^{\oneh}(r,M)
+  &=\phi(M)\langle\Ns(\Ns-1)\mid M\rangle\lambdass(r\mid M).
+  \label{eq:shared_onehalo_ss}
+\end{align}
+They are common to real-space clustering and velocity moments.  In the
+host-centre, point-profile two-halo limit their mass-resolved actual-pair
+kernel is
+\begin{align}
+  W^{\twoh}_{XY}(r,M_1,M_2)
+  ={}& \phi(M_1)\langle N_X\mid M_1\rangle
+       \phi(M_2)\langle N_Y\mid M_2\rangle
+  \nonumber\\
+  &\times\left[1+\xihh(r\mid M_1,M_2)\right].
+  \label{eq:twohalo_weight}
+\end{align}
+Profile convolution and halo exclusion can be represented by a linear
+pair-kernel operator acting on equation~\eqref{eq:twohalo_weight}; the
+finite-profile form is given in Section~\ref{sec:geometry}.  The key point is
+that velocities are conditioned on actual pairs.  Thus an excluded mass pair
+has $\xihh=-1$ and zero weight, whereas replacing $1+\xihh$ by $\xihh$ would
+produce a correlation-excess statistic rather than a conditional velocity
+moment.
+
+For any component $A=(XY,H)$, with halo term
+$H\in\{\oneh,\twoh\}$, define its pair density and raw-moment densities by
+\begin{align}
+  D_A(r) &= \int W_A,
+  \label{eq:pair_density}\\
+  J_{pq,A}(r) &= \int W_A\,m_{pq,A}.
+  \label{eq:raw_density}
+\end{align}
+The integral symbol denotes the appropriate one- or two-dimensional mass
+measure and, where needed, profile offsets.  For any set of components
+$\pairset$, raw densities add linearly,
+\begin{equation}
+  D_{\pairset}=\sum_{A\in\pairset}D_A,
+  \qquad
+  J_{pq,\pairset}=\sum_{A\in\pairset}J_{pq,A}.
+  \label{eq:component_sum}
+\end{equation}
+The ordered auto-correlation total contains $cc$, $cs$, $sc$ and $ss$ once
+each.  This is equivalent to the familiar factor of two multiplying an
+unordered central--satellite term, but no numerical factor is inserted after
+the ordered channels have been constructed.
+
+\subsection{Galaxy correlation and power spectrum}
+\label{subsec:clustering}
+
+The real-space clustering API returns correlation excess rather than actual
+pair density.  Its one-halo cross- and satellite-auto terms are
+\begin{align}
+  \xi_{cs}^{\oneh}(r)
+  &=\frac{1}{\nc\ns}\int\massmeasure\,W_{cs}^{\oneh}(r,M),
+  \label{eq:xi_onehalo_cs}\\
+  \xi_{ss}^{\oneh}(r)
+  &=\frac{1}{\ns^2}\int\massmeasure\,W_{ss}^{\oneh}(r,M).
+  \label{eq:xi_onehalo_ss}
+\end{align}
+There is no $cc$ one-halo term for an HOD with at most one central.  In the
+point-tracer mode, the two-halo excess for any ordered channel is
+\begin{align}
+  \xi_{XY}^{\twoh}(r)
+  ={}&\frac{1}{n_Xn_Y}\int\mathrm d\mu_{M_1}\,\mathrm d\mu_{M_2}\,
+  \phi(M_1)\langle N_X\mid M_1\rangle
+  \nonumber\\
+  &\times\phi(M_2)\langle N_Y\mid M_2\rangle
+  \xihh(r\mid M_1,M_2).
+  \label{eq:xi_twohalo_point}
+\end{align}
+This equation deliberately contains $\xihh$, because it predicts correlation
+excess.  By contrast, equation~\eqref{eq:twohalo_weight} contains
+$1+\xihh$ because velocity moments are conditional on actual pairs.
+
+The optional profiled two-halo mode applies satellite offsets in Fourier
+space.  Defining $U_{\rm c}(k\mid M)=1$ and
+$U_{\rm s}(k\mid M)=\usk(k\mid M)$,
+\begin{align}
+  P_{XY}^{\twoh}(k)
+  ={}&\frac{1}{n_Xn_Y}\int\mathrm d\mu_{M_1}\,\mathrm d\mu_{M_2}\,
+  \phi(M_1)\langle N_X\mid M_1\rangle
+  \nonumber\\
+  &\times U_X(k\mid M_1)\,
+  \phi(M_2)\langle N_Y\mid M_2\rangle
+  \nonumber\\
+  &\times U_Y(k\mid M_2)\,\Phh(k\mid M_1,M_2).
+  \label{eq:P_twohalo_profiled}
+\end{align}
+The point mode instead evaluates equation~\eqref{eq:xi_twohalo_point}
+directly for all channels.  It is useful when a finite supplied $r$ interval
+would make profile multiplication and inverse transformation vulnerable to
+Hankel ringing.  The two transform conventions are
+\begin{align}
+  P(k)&=4\pi\int_0^\infty r^2\xi(r)j_0(kr)\,\mathrm dr,
+  \label{eq:xi_to_power}\\
+  \xi(r)&=\frac{1}{2\pi^2}\int_0^\infty k^2P(k)j_0(kr)\,\mathrm dk,
+  \label{eq:power_to_xi}
+\end{align}
+implemented with logarithmic FFTLog Hankel transforms
+\citep{Hamilton2000}.  One-halo terms are calculated first in real space;
+profiled two-halo satellite terms are calculated first in Fourier space.  All
+components are returned in both domains.
+
+The auto-sample totals are
+\begin{align}
+  \xigg(r)={}&f_{\rm c}^2\xi_{cc}^{\twoh}
+  +2f_{\rm c}f_{\rm s}
+    \left(\xi_{cs}^{\oneh}+\xi_{cs}^{\twoh}\right)
+  \nonumber\\
+  &+f_{\rm s}^2\left(\xi_{ss}^{\oneh}+\xi_{ss}^{\twoh}\right),
+  \label{eq:xi_gg_decomposition}\\
+  \Pgg(k)={}&f_{\rm c}^2P_{cc}^{\twoh}
+  +2f_{\rm c}f_{\rm s}
+    \left(P_{cs}^{\oneh}+P_{cs}^{\twoh}\right)
+  \nonumber\\
+  &+f_{\rm s}^2\left(P_{ss}^{\oneh}+P_{ss}^{\twoh}\right).
+  \label{eq:P_gg_decomposition}
+\end{align}
+The explicit factor of two here is exactly the sum of ordered $cs$ and $sc$;
+it is not added again in the mass-resolved pair layer.
+
+The total pair density closes against the real-space galaxy correlation as
+\begin{equation}
+  D_{\rm all}(r)=\ngal^2\left[1+\xigg(r)\right].
+  \label{eq:pair_density_closure}
+\end{equation}
+
+
+\section{Galaxy velocities and raw-moment mixing}
+\label{sec:residuals}
+
+\subsection{Galaxy--halo velocity prescription}
+\label{subsec:velocity_model}
+
+For a galaxy of type $X$ in a halo of mass $M$, we write
+\begin{equation}
+  \bm v_X=\bm V_{\rm h}+\bm\epsilon_X,
+  \qquad
+  \left\langle\bm\epsilon_X\mid M\right\rangle=0.
+  \label{eq:galaxy_velocity}
+\end{equation}
+The baseline model takes $\bm\epsilon_X$ to be an isotropic Gaussian,
+independent of the host-pair velocity, environment and all residuals in other
+galaxies.  Its one-dimensional variance is user supplied:
+\begin{equation}
+  {\rm Var}(\epsilon_{\mathrm c,i}\mid M)=\sigc(M),
+  \qquad
+  {\rm Var}(\epsilon_{\mathrm s,i}\mid M)=\sigs(M).
+  \label{eq:residual_variances}
+\end{equation}
+A velocity-bias model may set
+$\sigc=\alpha_{\mathrm c}^2\sigma_{\rm vir}^2$ and
+$\sigs=\alpha_{\mathrm s}^2\sigma_{\rm vir}^2$, but the definition of
+$\sigma_{\rm vir}$ is external.  Setting $\sigc=0$ makes centrals follow halo
+bulk velocities exactly.
+
+For a two-halo ordered pair the residual pair variance in any Cartesian
+component is
+\begin{align}
+  \Sigma^2_{cc} &= \sigc(M_1)+\sigc(M_2),
+  &
+  \Sigma^2_{cs} &= \sigc(M_1)+\sigs(M_2),
+  \nonumber\\
+  \Sigma^2_{sc} &= \sigs(M_1)+\sigc(M_2),
+  &
+  \Sigma^2_{ss} &= \sigs(M_1)+\sigs(M_2).
+  \label{eq:channel_variances}
+\end{align}
+The mass axes must not be symmetrised for the conditional $cs$ and $sc$
+channels.
+
+\subsection{Fixed-mass Gaussian transform}
+\label{subsec:fixed_mass}
+
+Let $m_{10}^{\rm h}$ and $c_{pq}^{\rm h}$ be conditional halo-centre moments
+at $(r,M_1,M_2)$, and write $S=\Sxy(M_1,M_2)$.  Convolution with the isotropic
+Gaussian residual leaves the radial mean unchanged and shifts the second
+moments by
+\begin{equation}
+  m_{10}^{\rm g}=m_{10}^{\rm h},
+  \qquad
+  c_{20}^{\rm g}=c_{20}^{\rm h}+S,
+  \qquad
+  c_{02}^{\rm g}=c_{02}^{\rm h}+S.
+  \label{eq:second_dressing}
+\end{equation}
+The third central moments are unchanged,
+\begin{equation}
+  c_{30}^{\rm g}=c_{30}^{\rm h},
+  \qquad
+  c_{12}^{\rm g}=c_{12}^{\rm h},
+  \label{eq:third_dressing}
+\end{equation}
+while the fourth moments become
+\begin{align}
+  c_{40}^{\rm g}
+  &=c_{40}^{\rm h}+6S c_{20}^{\rm h}+3S^2,
+  \label{eq:c40_dressing}\\
+  c_{22}^{\rm g}
+  &=c_{22}^{\rm h}+S(c_{20}^{\rm h}+c_{02}^{\rm h})+S^2,
+  \label{eq:c22_dressing}\\
+  c_{04}^{\rm g}
+  &=c_{04}^{\rm h}+6S c_{02}^{\rm h}+3S^2.
+  \label{eq:c04_dressing}
+\end{align}
+Equivalently, only the radial and transverse second cumulants change.  The
+coefficients in equations~\eqref{eq:c40_dressing}--\eqref{eq:c04_dressing}
+are fixed by Gaussian Wick contractions.
+
+\subsection{Central-to-raw conversion}
+\label{subsec:raw_conversion}
+
+The fixed-mass central moments must be converted to raw moments before mass
+integration.  With $\mu=m_{10}$ and zero transverse mean,
+\begin{align}
+  m_{20}&=c_{20}+\mu^2,
+  &m_{02}&=c_{02},
+  \label{eq:raw_second}\\
+  m_{30}&=c_{30}+3\mu c_{20}+\mu^3,
+  &m_{12}&=c_{12}+\mu c_{02},
+  \label{eq:raw_third}\\
+  m_{40}&=c_{40}+4\mu c_{30}+6\mu^2c_{20}+\mu^4,
+  \label{eq:raw_m40}\\
+  m_{22}&=c_{22}+2\mu c_{12}+\mu^2c_{02},
+  &m_{04}&=c_{04}.
+  \label{eq:raw_mixed_fourth}
+\end{align}
+For a two-halo channel, equations~\eqref{eq:pair_density} and
+\eqref{eq:raw_density} therefore give, for example,
+\begin{align}
+  D_{XY}^{\twoh}(r)
+  &=\int\mathrm{d}\mu_{M_1}\,\mathrm{d}\mu_{M_2}\,W_{XY}^{\twoh},
+  \label{eq:D_twohalo}\\
+  J_{10,XY}^{\twoh}(r)
+  &=\int\mathrm{d}\mu_{M_1}\,\mathrm{d}\mu_{M_2}\,
+    W_{XY}^{\twoh}m_{10}^{\rm h},
+  \label{eq:J10_twohalo}\\
+  J_{20,XY}^{\twoh}(r)
+  &=\int\mathrm{d}\mu_{M_1}\,\mathrm{d}\mu_{M_2}\,W_{XY}^{\twoh}
+  \left[c_{20}^{\rm h}+S+(m_{10}^{\rm h})^2\right],
+  \label{eq:J20_twohalo}\\
+  J_{02,XY}^{\twoh}(r)
+  &=\int\mathrm{d}\mu_{M_1}\,\mathrm{d}\mu_{M_2}\,W_{XY}^{\twoh}
+  \left[c_{02}^{\rm h}+S\right].
+  \label{eq:J02_twohalo}
+\end{align}
+The higher $J_{pq}$ follow by substituting the dressed central moments into
+equations~\eqref{eq:raw_third}--\eqref{eq:raw_mixed_fourth}.
+
+Only after integration and channel summation do we normalise and recenter:
+\begin{align}
+  m_{pq} &= \frac{J_{pq}}{D},
+  \label{eq:normalise_raw}\\
+  c_{20}&=m_{20}-m_{10}^2,
+  \qquad c_{02}=m_{02},
+  \label{eq:recenter_second}\\
+  c_{30}&=m_{30}-3m_{10}m_{20}+2m_{10}^3,
+  \label{eq:recenter_third}\\
+  c_{12}&=m_{12}-m_{10}m_{02},
+  \nonumber\\
+  c_{40}&=m_{40}-4m_{10}m_{30}
+  +6m_{10}^2m_{20}-3m_{10}^4,
+  \label{eq:recenter_c40}\\
+  c_{22}&=m_{22}-2m_{10}m_{12}+m_{10}^2m_{02},
+  \nonumber\\
+  c_{04}&=m_{04}.
+  \label{eq:recenter_mixed}
+\end{align}
+
+This order of operations is essential.  If $w$ denotes the normalised
+pair-weight distribution over masses and components, and
+$\delta\mu=m_{10}^{\rm h}-\langle m_{10}^{\rm h}\rangle_w$, then
+\begin{equation}
+  c_{20}=\left\langle c_{20}^{\rm h}+S\right\rangle_w
+  +\left\langle(\delta\mu)^2\right\rangle_w.
+  \label{eq:between_variance}
+\end{equation}
+Directly averaging $c_{20}$ omits the second, non-negative term.  The same
+principle applies when mixing a near-zero-mean one-halo population with an
+infalling two-halo population.  The corresponding third- and fourth-order
+mixture identities are given in Appendix~\ref{app:mixtures}.
+
+
+\section{One-halo moments}
+\label{sec:onehalo}
+
+The halo bulk velocity cancels between two galaxies in the same halo.  The
+mass-resolved ordered one-halo pair kernels are
+\begin{align}
+  W_{cs}^{\oneh}(r,M)
+  &=\phi(M)\langle\Nc\Ns\mid M\rangle\us(r\mid M),
+  \label{eq:onehalo_cs_weight}\\
+  W_{sc}^{\oneh}(r,M)&=W_{cs}^{\oneh}(r,M),
+  \label{eq:onehalo_sc_weight}\\
+  W_{ss}^{\oneh}(r,M)
+  &=\phi(M)\langle\Ns(\Ns-1)\mid M\rangle
+    \lambdass(r\mid M).
+  \label{eq:onehalo_ss_weight}
+\end{align}
+There is no $cc$ one-halo contribution for an HOD with at most one central.
+The $ss$ factorial moment already counts ordered distinct satellite pairs and
+receives no further factor of two.
+
+At fixed mass, the residual pair variances are
+\begin{equation}
+  S_{cs}=S_{sc}=\sigc(M)+\sigs(M),
+  \qquad
+  S_{ss}=2\sigs(M).
+  \label{eq:onehalo_variances}
+\end{equation}
+For either value $S_A$, the isotropic Gaussian moments are
+\begin{align}
+  m_{10,A}&=c_{30,A}=c_{12,A}=0,
+  \label{eq:onehalo_zero}\\
+  c_{20,A}&=c_{02,A}=S_A,
+  \label{eq:onehalo_second}\\
+  c_{40,A}&=c_{04,A}=3S_A^2,
+  &c_{22,A}&=S_A^2.
+  \label{eq:onehalo_fourth}
+\end{align}
+Equations~\eqref{eq:pair_density} and \eqref{eq:raw_density} integrate these
+fields with equations~\eqref{eq:onehalo_cs_weight}--\eqref{eq:onehalo_ss_weight}.
+In particular, a mass-dependent dispersion requires an integral of $S_A^2$ at
+fourth order; replacing $\langle S_A^2\rangle_w$ by
+$\langle S_A\rangle_w^2$ is incorrect.
+
+
+\section{Finite satellite-profile geometry}
+\label{sec:geometry}
+
+The host-centre approximation evaluates halo moments at the observed galaxy
+separation, $\bm R=\bm r$.  To include finite satellite offsets, let
+\begin{equation}
+  \bm y=\bm x_2^{\rm off}-\bm x_1^{\rm off},
+  \qquad
+  \bm r=\bm R+\bm y,
+  \qquad
+  \bm R=\bm r-\bm y,
+  \label{eq:geometry_vectors}
+\end{equation}
+where $\bm R$ is the halo-centre separation.  Choose $\bm r$ along the
+$z$-axis and define $\mu_y=\hat{\bm y}\vdot\hat{\bm r}$.  Then
+\begin{equation}
+  R=\sqrt{r^2+y^2-2ry\mu_y},
+  \qquad
+  \gamma=\hat{\bm R}\vdot\hat{\bm r}
+  =\frac{r-y\mu_y}{R}.
+  \label{eq:R_gamma}
+\end{equation}
+The measure-zero $R=0$ limit must be handled explicitly because
+$\hat{\bm R}$ is undefined.
+
+For isotropic profiles, the offset kernels are
+\begin{align}
+  K_{cc}(\bm y\mid M_1,M_2)&=\delta_{\rm D}^{(3)}(\bm y),
+  \label{eq:Kcc}\\
+  K_{cs}(y\mid M_1,M_2)&=\us(y\mid M_2),
+  \nonumber\\
+  K_{sc}(y\mid M_1,M_2)&=\us(y\mid M_1),
+  \label{eq:Kcs_sc}\\
+  K_{ss}(y\mid M_1,M_2)&=
+  \int\mathrm{d}^3x\,
+  \us(\bm x\mid M_1)\us(\bm x+\bm y\mid M_2).
+  \label{eq:Kss}
+\end{align}
+The full pair integral contains the spherical measure
+$2\pi y^2\mathrm{d}y\mathrm{d}\mu_y$; the offset azimuth has already been
+integrated.
+
+Let $\mu_{\rm h}=m_{10}^{\rm h}(R,M_1,M_2)$,
+$c_{\rm r}=c_{20}^{\rm h}(R,M_1,M_2)$,
+$c_{\rm t}=c_{02}^{\rm h}(R,M_1,M_2)$ and $S=\Sxy$.  Apart from the common
+HMF, HOD, profile and $1+\xihh(R)$ factors, the second-order integrands are
+\begin{align}
+  D &: 1,
+  \label{eq:geometry_D}\\
+  J_{10} &: \gamma\mu_{\rm h},
+  \label{eq:geometry_J10}\\
+  J_{20} &: c_{\rm t}+S
+  +\gamma^2\left(c_{\rm r}-c_{\rm t}+\mu_{\rm h}^2\right),
+  \label{eq:geometry_J20}\\
+  J_{02} &: c_{\rm t}+S
+  +\frac{1}{2}(1-\gamma^2)
+  \left(c_{\rm r}-c_{\rm t}+\mu_{\rm h}^2\right).
+  \label{eq:geometry_J02}
+\end{align}
+The factor $1/2$ in equation~\eqref{eq:geometry_J02} is required because
+$c_{02}$ refers to one signed transverse component.  The $cc$ channel uses the
+delta-profile shortcut and exactly reduces to the host-centre result.  The
+azimuth-averaged third- and fourth-order rotations are listed in
+Appendix~\ref{app:geometry_fourth}.  No extrapolation of $\xihh$ or halo
+velocity moments beyond their supplied $R$ grid is implied by these equations.
+
+
+\section{Line-of-sight projection}
+\label{sec:los}
+
+Let $\mu=\hat{\bm r}\vdot\hat{\bm z}$ be the cosine between the pair separation
+and a fixed line of sight.  With one transverse component in the plane spanned
+by $\hat{\bm r}$ and $\hat{\bm z}$,
+\begin{equation}
+  \vlos=\mu\vr+\sqrt{1-\mu^2}\,\vt.
+  \label{eq:los_velocity}
+\end{equation}
+Statistical isotropy gives the dimensional line-of-sight central moments
+\begin{align}
+  \left\langle\vlos\right\rangle
+  &=\mu m_{10},
+  \label{eq:los_mean}\\
+  c_2^{\parallel}
+  &=\mu^2c_{20}+(1-\mu^2)c_{02},
+  \label{eq:los_c2}\\
+  c_3^{\parallel}
+  &=\mu^3c_{30}+3\mu(1-\mu^2)c_{12},
+  \label{eq:los_c3}\\
+  c_4^{\parallel}
+  &=\mu^4c_{40}+6\mu^2(1-\mu^2)c_{22}
+    +(1-\mu^2)^2c_{04}.
+  \label{eq:los_c4}
+\end{align}
+The limiting cases $\mu=1$ and $\mu=0$ recover the radial and transverse
+moments.  At fixed mass the isotropic Gaussian residual adds $S$ to
+equation~\eqref{eq:los_c2}, independent of $\mu$, leaves
+equation~\eqref{eq:los_c3} unchanged, and transforms
+\begin{equation}
+  c_4^{\parallel}\longrightarrow
+  c_{4,\rm h}^{\parallel}+6S c_{2,\rm h}^{\parallel}+3S^2.
+  \label{eq:los_gaussian_dressing}
+\end{equation}
+Equations~\eqref{eq:los_mean}--\eqref{eq:los_c4} can be used to match a
+one-dimensional non-Gaussian velocity distribution at each $(r,\mu)$ before
+inserting it into the streaming relation.
+
+
+\section{Velocity PDFs and redshift-space streaming}
+\label{sec:streaming}
+
+\subsection{Normal-inverse-Gaussian moment closure}
+\label{subsec:nig}
+
+The first four LOS moments do not specify a unique probability density.  The
+recommended \textsc{annyun} closure is the normal-inverse-Gaussian (NIG)
+family \citep{BarndorffNielsen1997}, which permits both skewness and heavy
+tails while retaining an analytic inversion from moments.  In the conventional
+parameters $(\alpha,\beta,\delta,\ell)$, with
+$\gamma=(\alpha^2-\beta^2)^{1/2}$, its density is
+\begin{align}
+  p_{\rm NIG}(v)={}&\frac{\alpha\delta}{\pi}
+  \frac{K_1\!\left(\alpha\sqrt{\delta^2+(v-\ell)^2}\right)}
+       {\sqrt{\delta^2+(v-\ell)^2}}
+  \nonumber\\
+  &\times\exp\!\left[\delta\gamma+\beta(v-\ell)\right],
+  \label{eq:nig_pdf}
+\end{align}
+where $K_1$ is a modified Bessel function.  Let
+\begin{equation}
+  g_1=\frac{c_3^\parallel}{(c_2^\parallel)^{3/2}},
+  \qquad
+  g_2=\frac{c_4^\parallel}{(c_2^\parallel)^2}-3
+  \label{eq:standardized_los}
+\end{equation}
+be skewness and excess kurtosis, and set
+\begin{equation}
+  d=3g_2-4g_1^2,
+  \qquad \rho=\frac{g_1}{\sqrt d},
+  \qquad \zeta=\frac{9}{d}.
+  \label{eq:nig_shapes}
+\end{equation}
+The dimensional inversion implemented by the code is
+\begin{align}
+  \alpha&=\left[\frac{\zeta}
+  {c_2^\parallel(1-\rho^2)^2}\right]^{1/2},
+  &\beta&=\rho\alpha,
+  \label{eq:nig_alpha_beta}\\
+  \gamma&=\alpha\sqrt{1-\rho^2},
+  &\delta&=\frac{\zeta}{\gamma},
+  \label{eq:nig_gamma_delta}\\
+  \ell&=\langle\vlos\rangle-\frac{\delta\beta}{\gamma}.
+  \label{eq:nig_location}
+\end{align}
+A finite NIG exists only when
+\begin{equation}
+  g_2>\frac{5}{3}g_1^2.
+  \label{eq:nig_feasibility}
+\end{equation}
+The joint $g_1=g_2=0$ limit is evaluated as an exact Gaussian.  Moment sets
+outside equation~\eqref{eq:nig_feasibility} raise by default; an explicitly
+requested Gaussian fallback is counted in the result rather than silently
+altering skewness or kurtosis.  A zero variance is a delta distribution, not a
+finite NIG.
+
+\subsection{Pair-density streaming equation}
+\label{subsec:streaming_equation}
+
+In the plane-parallel approximation, write the redshift-space separation as
+$(s_\perp,s_\parallel)$ and integrate over the real-space LOS separation $y$.
+For
+\begin{align}
+  r&=\sqrt{s_\perp^2+y^2},\qquad
+  \mu_y=\frac{y}{r},
+  \nonumber\\
+  v&=A(s_\parallel-y),\qquad A=\frac{aH(z)}{h},
+  \label{eq:streaming_geometry}
+\end{align}
+where the final equality for $A$ applies to velocities in ${\rm km\,s^{-1}}$
+and distances in $h^{-1}{\rm Mpc}$, the redshift-space pair density is
+\begin{equation}
+  D_s(s_\perp,s_\parallel)
+  =A\int_{-\infty}^{\infty}\mathrm dy
+  \sum_{B}D_B(r)\,
+  p_B\!\left[A(s_\parallel-y)\mid r,\mu_y\right].
+  \label{eq:streaming_pair_density}
+\end{equation}
+The Jacobian $A$ is fixed by the coordinate transformation, and
+\begin{equation}
+  \xi_s(s,\mu_s)=\frac{D_s(s,\mu_s)}{\ngal^2}-1.
+  \label{eq:streaming_correlation}
+\end{equation}
+The component index $B$ exposes a modelling choice.  The default keeps four
+ordered $cc$, $cs$, $sc$ and $ss$ PDFs, combining one- and two-halo raw
+densities within each channel.  Alternatives fit one PDF to all pairs or keep
+all eight halo/channel components separate.  Since
+equation~\eqref{eq:streaming_pair_density} is linear in $D_B$, every partition
+has the same real-space closure in equation~\eqref{eq:pair_density_closure};
+only the finite-moment PDF approximation changes.
+
+The calculation interpolates $D_B$ and $J_{pq,B}$, not normalised central
+moments, linearly in $\log r$.  It then normalises, recentres, projects and
+constructs the PDF at each quadrature point.  This preserves mixture terms
+under interpolation and refuses requests outside the supplied radial range.
+The even multipoles are
+\begin{equation}
+  \xi_\ell(s)=\frac{2\ell+1}{2}
+  \int_{-1}^{1}\mathrm d\mu_s\,
+  \xi_s(s,\mu_s)\mathcal L_\ell(\mu_s),
+  \label{eq:streaming_multipoles}
+\end{equation}
+and estimator-consistent radial bins use
+$\int_{s_-}^{s_+}s^2\xi_\ell(s)\mathrm ds/
+\int_{s_-}^{s_+}s^2\mathrm ds$.
+
+
+\section{Numerical implementation}
+\label{sec:implementation}
+
+\subsection{Cached ingredients and common quadrature}
+\label{subsec:numerical_dataflow}
+
+A \textsc{annyun} \texttt{HaloModel} represents one redshift, cosmology,
+$\log_{10}M$ grid and halo-statistics data set.  At construction it validates
+and symmetrises $\xihh(M_1,M_2,r)$, calculates halo radii and concentrations,
+and caches $\us$, $\usk$, $\lambdass$ and the transform of $\xihh$.  HODs are
+evaluated only at observable call time.  This makes profile and halo-correlation
+work reusable during an HOD parameter scan.
+
+Conditional halo moments are supplied either as callable fields or tables
+with canonical layout $(M_1,M_2,r)$.  Tabulated inputs require exact grid
+compatibility and do not extrapolate.  Halo moment tables for an auto sample
+are checked under $M_1\leftrightarrow M_2$, while every array axis is validated
+explicitly even when the numbers of mass and radial bins happen to coincide.
+
+The mass integrals use the same trapezoidal quadrature in
+$\log_{10}M$ as the real-space galaxy two-point function.  Actual two-halo
+pair kernels are generated lazily in first-mass-axis chunks, so the fast
+host-centre calculation does not require an unconditional
+$N_r\times N_M\times N_M$ allocation.  The finite-profile reference mode
+streams radius chunks and caches only cross-profile offset kernels.  Its time
+complexity is
+\begin{equation}
+  \mathcal{O}(N_{\rm field}N_M^2N_rN_yN_{\mu_y}),
+  \label{eq:geometry_scaling}
+\end{equation}
+and the dominant streamed workspace is
+$\mathcal{O}(N_{\rm field}N_{r,{\rm chunk}}N_yN_{\mu_y})$.
+
+The streaming step scales as
+\begin{equation}
+  \mathcal O(N_sN_{\mu_s}N_{y,\parallel}N_BN_{\rm field}),
+  \label{eq:streaming_scaling}
+\end{equation}
+where $N_B$ is one, four or eight for the total, ordered-channel or fully
+resolved halo/channel decomposition.  Radius chunking bounds its geometry and
+PDF workspace.  NIG inversion is analytic and vectorised; it introduces no
+iterative fit or shape-table cache.
+
+Every result retains $D$ and all available $J_{pq}$ alongside normalised raw
+and central moments.  Where $D=0$, the raw densities are zero and normalised
+moments are undefined and returned as NaN.  Materially negative pair densities
+or variances raise an error; negative variances are never hidden by clipping.
+
+\subsection{Mock population with the same HOD contract}
+\label{subsec:mock_population}
+
+The companion mock generator draws satellites from
+\begin{equation}
+  N_{\rm sat}\sim {\rm Poisson}(\lambda_s),
+  \qquad \lambda_s=\langle\Ns\mid M\rangle,
+  \label{eq:mock_satellite_draw}
+\end{equation}
+and assigns a central to every halo with $N_{\rm sat}>0$.  In a halo without
+satellites, the central probability is
+\begin{equation}
+  P(\Nc=1\mid N_{\rm sat}=0)=
+  \frac{\langle\Nc\rangle-[1-\exp(-\lambda_s)]}
+       {\exp(-\lambda_s)}.
+  \label{eq:conditional_central_draw}
+\end{equation}
+This exactly realises the default moments in
+equation~\eqref{eq:default_hod_moments} provided
+$1-\exp(-\lambda_s)\leq\langle\Nc\rangle$; an infeasible HOD raises instead of
+changing the occupation.  Centrals sit at halo centres.  Satellite radii are
+drawn from the NFW cumulative mass
+\begin{equation}
+  F(<r\mid M)=\frac{\mu(r/r_{\rm s})}{\mu(c)},
+  \label{eq:nfw_cdf}
+\end{equation}
+with isotropic angles and periodic wrapping.  When halo velocities are
+provided, the same residual-variance object used by the analytical model adds
+independent Gaussian $\bm\epsilon_{\rm c}$ or $\bm\epsilon_{\rm s}$.  The mock
+and theory sides therefore share occupation moments, spatial profiles and
+velocity bias by construction.
+
+
+\section{Validation against DEGRACE catalogues}
+\label{sec:validation}
+
+\subsection{Real-space clustering closure}
+\label{subsec:realspace_validation}
+
+We first test the complete HMF--HOD--profile integration without velocities.
+Twenty DEGRACE $\Lambda$CDM boxes at $z=0.25$ are independently populated with
+the HOD in equation~\eqref{eq:validation_hod} and the NFW profile of
+equation~\eqref{eq:nfw_profile}.  The mock $\xigg$ is measured with a periodic
+pair-count estimator, while the analytical prediction uses mass-binned
+halo-emulator $\xihh$ and the point-profile two-halo mode on the identical
+radial bins.  Haloes are restricted to
+$12.55\leq\log_{10}[M/(h^{-1}M_\odot)]<14.0$ and the mass quadrature uses
+$\Delta\log_{10}M=0.05$.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=\columnwidth]
+  {figures/real_space_clustering_closure.png}
+  \caption{Real-space galaxy clustering from twenty HOD-populated DEGRACE
+  $\Lambda$CDM boxes at $z=0.25$ (blue) and the \textsc{annyun} prediction
+  using the mass-resolved halo-correlation emulator and point-profile two-halo
+  mode (dashed).  The band shows the error on the mock mean and the shaded
+  range marks $5$--$30\,h^{-1}{\rm Mpc}$.  Over the 23 bins in that interval,
+  the median and maximum absolute fractional differences are 2.4 and 3.6 per
+  cent.}
+  \label{fig:realspace_closure}
+\end{figure}
+
+Figure~\ref{fig:realspace_closure} gives a median absolute fractional
+difference of 2.4 per cent over $5$--$30\,h^{-1}{\rm Mpc}$.  This is a
+pipeline consistency check, not a calibration-free test: residuals include
+the halo-correlation emulator, finite mass bins and the point-profile
+approximation as well as the halo-model integral.
+
+\subsection{Velocity-mock construction and estimators}
+\label{subsec:validation_setup}
+
+We perform an end-to-end closure test using ten DEGRACE $\Lambda$CDM halo
+catalogues at $z=0.25$, corresponding to model index zero and simulation boxes
+1--10 in the companion halo-streaming analysis \citep{RuanEtAl2026}.  We keep
+haloes with
+$12.5\leq\log_{10}[M/(h^{-1}M_\odot)]<14.5$ and populate them with a
+Zheng-style HOD \citep{ZhengEtAl2005} using
+\begin{equation}
+  \begin{aligned}
+    \log M_{\rm cut}&=12.7, & \log M_1&=13.8, & \alpha&=1,\\
+    \sigma_{\log M}&=0.3, & \kappa&=1. &&
+  \end{aligned}
+  \label{eq:validation_hod}
+\end{equation}
+Satellites follow a truncated NFW number-density profile
+\citep{NavarroEtAl1997} with the \citet{DuffyEtAl2008} concentration relation.
+For this algebraic closure test we choose a deliberately mass-independent
+$\sigma_{\rm vir}=250\,{\rm km\,s^{-1}}$,
+$\alpha_{\rm c}=0.2$ and $\alpha_{\rm s}=1$, giving
+\begin{equation}
+  \sigc=2500\,({\rm km\,s^{-1}})^2,
+  \qquad
+  \sigs=62500\,({\rm km\,s^{-1}})^2.
+  \label{eq:validation_dispersion}
+\end{equation}
+The constant choice isolates the moment algebra from within-bin quadrature of a
+mass-dependent velocity bias.
+
+The ten populated catalogues contain 10,709,321 galaxies.  We exactly enumerate
+5.17 million ordered same-host pairs.  Cross-host moments are estimated from
+128 uniformly selected central anchors and 128 satellite anchors in each box,
+giving 36.26 million sampled ordered pairs.  The estimator accumulates all raw
+moment sums through fourth order before normalisation.  Empirical halo moments
+and actual-pair factors are independently measured in four 0.5-dex mass bins;
+the latter are constructed as
+\begin{equation}
+  1+\xihh=
+  \frac{N_{\rm pair}}
+       {N_{\rm anchor}\,n_{\rm neighbour}\,V_{\rm shell}}.
+  \label{eq:empirical_pair_factor}
+\end{equation}
+Delete-one-box jackknife errors are evaluated separately for the populated
+galaxy measurement and for the empirical halo inputs, then combined in
+quadrature.  We score two-halo bins over
+$15\leq r/(h^{-1}{\rm Mpc})\leq100$ with at least $10^4$ sampled pairs.
+
+\subsection{Two-halo closure}
+\label{subsec:twohalo_validation}
+
+Figure~\ref{fig:twohalo_all} compares the raw-density-combined all-galaxy
+prediction with the mock measurement.  The mean infall, anisotropic second
+moments, mixed third moments and fourth moments have visibly different scale
+dependences, yet the same pair-weighted construction follows all of them.  All
+306 plotted cells, including pair density, are within the combined
+$2\sigma$ uncertainty; the median absolute standardised residual is 0.322 and
+the maximum is 1.739.
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=0.96\textwidth]
+  {figures/two_halo_all_galaxy_moments.png}
+  \caption{All-galaxy two-halo pair density and velocity moments measured from
+  HOD-populated DEGRACE catalogues (blue points) compared with the analytical
+  halo-model prediction (orange lines) for $\Lambda$CDM at $z=0.25$.  Blue
+  error bars are delete-one-box jackknife errors of the galaxy estimator; the
+  orange band propagates the jackknife variation of the empirical halo inputs.
+  The lower panel beneath each moment shows the difference divided by the two
+  errors added in quadrature, with the grey region marking $\lvert\Delta\rvert
+  \leq2\sigma$.  The transverse moments refer to one signed component.}
+  \label{fig:twohalo_all}
+\end{figure*}
+
+Table~\ref{tab:validation} separates the channel-level and all-galaxy tests.
+The ordered-channel results have the expected approximately 95 per cent
+coverage for a nominal $2\sigma$ interval.  The small number of larger
+residuals is concentrated in the lower-count satellite--satellite channel and
+does not produce a coherent discrepancy in the raw-density-combined total.
+The full ordered comparison is shown in Appendix~\ref{app:ordered_validation}.
+
+\begin{table*}
+  \centering
+  \caption{DEGRACE mock-versus-analytical closure statistics.  A cell is a
+  radial bin, moment and, where applicable, ordered channel that passes the
+  pair-count cut.  Errors combine the galaxy and halo-input delete-one-box
+  jackknives in quadrature.}
+  \label{tab:validation}
+  \begin{tabular}{lrrrr}
+    \toprule
+    Diagnostic & Cells & Within $2\sigma$ & Median $|z|$ & Maximum $|z|$ \\
+    \midrule
+    Two-halo $m_{10},c_{20},c_{02}$, ordered channels
+      & 351 & 0.9772 & 0.569 & 2.740 \\
+    Two-halo third/fourth moments, ordered channels
+      & 585 & 0.9761 & 0.515 & 2.729 \\
+    Two-halo all-galaxy moments through fourth order
+      & 272 & 1.0000 & 0.310 & 1.739 \\
+    Two-halo pair density, channels and total
+      & 151 & 0.9735 & 0.504 & 2.477 \\
+    One-halo Gaussian moment relations
+      & 32 & 0.9688 & 0.727 & 2.282 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\subsection{One-halo closure}
+\label{subsec:onehalo_validation}
+
+Figure~\ref{fig:onehalo} tests equations~\eqref{eq:onehalo_zero}--
+\eqref{eq:onehalo_fourth} using exact same-host enumeration.  In the dominant
+$r=1.25\,h^{-1}{\rm Mpc}$ bin, the measured $cs$ radial and transverse
+variances are $65064.7$ and $64929.8\,({\rm km\,s^{-1}})^2$, compared with
+$65000\,({\rm km\,s^{-1}})^2$.  The corresponding $ss$ values are
+$124972.8$ and $124766.3\,({\rm km\,s^{-1}})^2$, compared with
+$125000\,({\rm km\,s^{-1}})^2$.  Non-zero second- and fourth-order moments
+agree at sub-per-cent precision.  Of the moments predicted to vanish, the
+largest fluctuation is $c_{30}$ for $ss$ at $2.28\sigma$.
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=0.94\textwidth]
+  {figures/one_halo_velocity_moments.png}
+  \caption{Exact one-halo velocity-moment closure in the dominant pair-density
+  bin.  Left: ratios of measured to analytical non-zero Gaussian moments for
+  ordered $cs=sc$ and $ss$ pairs.  Error bars show delete-one-box jackknife
+  errors and the grey band marks a two per cent interval around unity.  Right:
+  standardised residuals for moments whose analytical expectation is zero;
+  the grey region marks $\pm2\sigma$.}
+  \label{fig:onehalo}
+\end{figure*}
+
+\subsection{Halo-velocity PDF closure}
+\label{subsec:nig_validation}
+
+An independent leave-one-box-out experiment tests whether measured halo-centre
+LOS moments admit the NIG inversion and whether the resulting density predicts
+held-out velocities better than a Gaussian.  In each of the ten DEGRACE boxes,
+64 anchors are drawn from each of four half-dex mass bins; raw tensors through
+fourth order are stacked over nine boxes and scored against signed LOS
+velocity histograms in the tenth.  Repeating the calculation with two
+independent anchor seeds yields about 16.7 million sampled tensor pairs and
+19,000 scoreable mass-pair/separation/orientation cells per run.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=\columnwidth]
+  {figures/halo_velocity_nig_validation.png}
+  \caption{Leave-one-box-out validation of the halo-centre velocity-PDF
+  closure for DEGRACE $\Lambda$CDM at $z=0.25$.  Top: pair-weighted fraction
+  of held-out cells satisfying the finite-NIG condition
+  (equation~\ref{eq:nig_feasibility}).  Middle: held-out Gaussian minus NIG
+  negative log likelihood per pair, so positive values favour NIG.  Bottom:
+  the corresponding difference in total-variation distance.  Points show the
+  primary anchor seed; an independent seed gives the same separation trend.}
+  \label{fig:nig_validation}
+\end{figure}
+
+More than 0.99999 of the scored pairs lie in NIG-feasible cells for both
+seeds.  The mean held-out log-score gain is
+$1.38\times10^{-3}$ nat per pair, increasing to about $0.019$ nat per pair at
+$15$--$30\,h^{-1}{\rm Mpc}$ and $0.0056$ at
+$30$--$60\,h^{-1}{\rm Mpc}$.  This validates the analytic moment inversion
+against a Gaussian baseline.  It does not independently compare NIG with
+skew-$t$; that ranking comes from the companion \textsc{liulu} streaming
+analysis.  Nor does it yet constitute an end-to-end validation of the
+redshift-space multipoles in equation~\eqref{eq:streaming_multipoles}.
+
+
+\section{Discussion}
+\label{sec:discussion}
+
+The organising principle of \textsc{annyun} is that clustering and velocities
+are different contractions of the same mass-resolved ordered-pair kernels.
+The real-space 2PCF integrates correlation excess, while velocity moments and
+streaming integrate actual-pair densities; the HMF, HOD, profile and exclusion
+parts are otherwise shared.  This makes equation~\eqref{eq:pair_density_closure}
+a stringent interface test rather than an externally imposed normalization.
+
+Within the velocity calculation, the raw-density formulation separates three
+operations: fixed-mass residual convolution, geometrical rotation and
+pair-weighted mixture.  Each is linear in raw moments or cumulants, whereas
+direct averaging of central moments is not.  This explains why
+equation~\eqref{eq:between_variance} is required and why adding a dispersion
+after mass integration fails.  It also ensures that the total radial variance
+contains the difference between one- and two-halo mean velocities.
+
+Although the Gaussian residual is symmetric at fixed mass, its contribution
+can alter the skewness of a mass mixture.  Equation~\eqref{eq:mixture_c30} in
+Appendix~\ref{app:mixtures} contains
+$3\langle\delta\mu(c_{20}^{\rm h}+S)\rangle_w$; a mass-dependent $S$ correlated
+with mean infall therefore changes $c_{30}$ without introducing conditional
+residual skewness.  Likewise, one-halo fourth moments probe
+$\langle S^2\rangle_w$, not merely the square of the pair-weighted dispersion.
+
+The baseline assumptions remain restrictive.  Residual velocities are
+zero-mean, isotropic, Gaussian and independent of halo velocity, environment
+and other residuals.  Gaussianity is needed for the fourth-order coefficients;
+anisotropic or infall-correlated satellite motions would also change the
+second-order transform.  The HOD depends only on mass, profiles are spherical,
+and the finite-profile fourth-order rotation assumes isotropy in the
+two-dimensional transverse plane.  Assembly bias, velocity dependence on
+environment, baryon-modified profiles and non-spherical halo structure are not
+yet modelled.  Moreover, the package accepts rather than predicts the HMF,
+$\xihh$ and conditional halo velocity moments.  Scientific accuracy therefore
+depends on matching their halo mass definition, cosmology and redshift to the
+chosen profile and HOD.
+
+The host-centre approximation is computationally attractive for inference and
+is the mode tested by the large-scale DEGRACE comparison.  The finite-profile
+expressions provide a reference calculation for scales comparable to halo
+radii, but require halo moments and $\xihh$ over the entire induced $R$ range.
+The present validation does not claim a resolved one-halo profile-density test
+because the empirical halo-pair grid has $2.5\,h^{-1}{\rm Mpc}$ bins; it instead
+tests the normalised one-halo velocity identities through exact pair
+enumeration.
+
+The NIG is a closure, not a consequence of the halo model.  It cannot describe
+every physical four-moment combination and may be inadequate for a multimodal
+mixture across the one-/two-halo transition.  The component choices in
+equation~\eqref{eq:streaming_pair_density} allow this approximation to be
+tested: total, ordered-channel and fully resolved halo/channel PDFs share the
+same pair density but need not yield the same redshift-space 2PCF.  Direct
+DEGRACE histograms support NIG over a Gaussian, while the separate
+\textsc{liulu} analysis motivates NIG over skew-$t$.  The outstanding test is
+an end-to-end comparison of predicted and HOD-mock redshift-space multipoles.
+
+Finally, the streaming implementation is plane parallel and uses one constant
+$aH(z)/h$ conversion at a fixed redshift.  It does not include wide-angle
+terms, Alcock--Paczynski remapping, a survey window or covariance.  These are
+downstream observational layers rather than ambiguities in the pairwise
+physics, but are necessary before survey likelihood analysis.
+
+
+\clearpage
+\section{Conclusions}
+\label{sec:conclusions}
+
+We have described the complete physics of \textsc{annyun}, from halo
+ingredients to redshift-space galaxy clustering.  The main results are:
+\begin{enumerate}
+  \item An explicit $\mathrm dn/\mathrm d\log_{10}M$, user HOD moments and
+  normalized satellite profiles give the one-/two-halo galaxy correlation and
+  power spectrum in equations~\eqref{eq:xi_gg_decomposition} and
+  \eqref{eq:P_gg_decomposition}.  The mock generator realises the same default
+  HOD stochastic contract.
+  \item The reusable ordered kernels keep $cc$, $cs$, $sc$ and $ss$ pair
+  counting explicit.  Real-space clustering uses $\xihh$ as correlation
+  excess; conditional velocities use the actual-pair factor $1+\xihh$.
+  \item Conditional residual velocities dress the fixed-mass halo moments
+  through fourth order.  Pair density and every raw-moment density are
+  integrated and summed before recentering, preserving all between-mass,
+  between-channel and between-halo-term contributions.
+  \item The finite-profile rotation gives the required factor $1/2$ for one
+  signed transverse component at second order and has a closed azimuth-averaged
+  extension through fourth order.
+  \item The LOS moments admit an analytic NIG inversion when
+  $g_2>5g_1^2/3$.  The pair-density streaming equation produces
+  $\xi(s,\mu)$ and estimator-consistent even multipoles without reconstructing
+  or renormalising the real-space pair kernels.
+  \item DEGRACE HOD mocks test real-space clustering and validate all 306
+  well-sampled all-galaxy two-halo density/moment cells within $2\sigma$;
+  held-out halo velocities independently support the NIG closure over a
+  Gaussian, particularly on $15$--$60\,h^{-1}{\rm Mpc}$.
+\end{enumerate}
+This provides a normalization-consistent bridge from modular halo statistics
+to real-space galaxies, pairwise velocity PDFs and non-linear redshift-space
+clustering.
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% END MATTER
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\section*{Acknowledgements}
+
+\revision{[Collaborator, funding and computing-facility acknowledgements to be
+added before circulation.]}
+
+
+\section*{Data Availability}
+
+The analytical implementation, validation driver, plotting scripts and compact
+derived validation products are contained in the \textsc{annyun} repository
+associated with this work.  The DEGRACE halo catalogues are subject to the
+collaboration's data-access policy.  \revision{[Add the public code and data
+links before submission.]}
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% REFERENCES
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\bibliographystyle{mnras}
+\bibliography{annyun_halo_model}
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+% APPENDICES
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\appendix
+
+\section{Higher central moments of a pair-weighted mixture}
+\label{app:mixtures}
+
+Let $\langle\cdot\rangle_w$ denote the normalised actual-pair average over
+mass and any selected channels, let
+$\bar\mu=\langle m_{10}^{\rm h}\rangle_w$, and define
+$\delta\mu=m_{10}^{\rm h}-\bar\mu$.  After the fixed-mass Gaussian transform,
+the mixed central moments are
+\begin{align}
+  c_{20}&=\left\langle c_{20}^{\rm g}\right\rangle_w
+  +\left\langle\delta\mu^2\right\rangle_w,
+  \label{eq:mixture_c20}\\
+  c_{02}&=\left\langle c_{02}^{\rm g}\right\rangle_w,
+  \label{eq:mixture_c02}\\
+  c_{30}&=\left\langle c_{30}^{\rm g}\right\rangle_w
+  +3\left\langle\delta\mu\,c_{20}^{\rm g}\right\rangle_w
+  +\left\langle\delta\mu^3\right\rangle_w,
+  \label{eq:mixture_c30}\\
+  c_{12}&=\left\langle c_{12}^{\rm g}\right\rangle_w
+  +\left\langle\delta\mu\,c_{02}^{\rm g}\right\rangle_w,
+  \label{eq:mixture_c12}\\
+  c_{40}&=\left\langle c_{40}^{\rm g}\right\rangle_w
+  +4\left\langle\delta\mu\,c_{30}^{\rm g}\right\rangle_w
+  +6\left\langle\delta\mu^2c_{20}^{\rm g}\right\rangle_w
+  +\left\langle\delta\mu^4\right\rangle_w,
+  \label{eq:mixture_c40}\\
+  c_{22}&=\left\langle c_{22}^{\rm g}\right\rangle_w
+  +2\left\langle\delta\mu\,c_{12}^{\rm g}\right\rangle_w
+  +\left\langle\delta\mu^2c_{02}^{\rm g}\right\rangle_w,
+  \label{eq:mixture_c22}\\
+  c_{04}&=\left\langle c_{04}^{\rm g}\right\rangle_w.
+  \label{eq:mixture_c04}
+\end{align}
+These identities follow directly from translating each conditional radial
+distribution by $\delta\mu$.  They are diagnostics rather than an alternative
+numerical algorithm: accumulating $J_{pq}$ remains less error-prone and extends
+immediately to arbitrary component sets.
+
+
+\section{Finite-profile rotation through fourth order}
+\label{app:geometry_fourth}
+
+Let $M_{pq}$ be the intrinsic raw galaxy moments around $\hat{\bm R}$ after
+the Gaussian residual transform and central-to-raw conversion.  Define
+$g=\gamma$ and $q=1-g^2$.  After averaging over the unobserved offset azimuth,
+the third-order raw moments about $\hat{\bm r}$ are
+\begin{align}
+  \widetilde m_{30}
+  &=g^3M_{30}+3gqM_{12},
+  \label{eq:rot_m30}\\
+  \widetilde m_{12}
+  &=\frac{g}{2}\left[qM_{30}+(3g^2-1)M_{12}\right].
+  \label{eq:rot_m12}
+\end{align}
+The fourth-order raw moments are
+\begin{align}
+  \widetilde m_{40}
+  &=g^4M_{40}+6g^2qM_{22}+q^2M_{04},
+  \label{eq:rot_m40}\\
+  \widetilde m_{22}
+  &=\frac{1}{2}\bigg[
+  g^2qM_{40}
+  +(1+g^2-6g^2q)M_{22}
+  \nonumber\\
+  &\hspace{3.2em}{}+q\left(g^2+\frac{1}{3}\right)M_{04}
+  \bigg],
+  \label{eq:rot_m22}\\
+  \widetilde m_{04}
+  &=\frac{3}{8}\bigg[
+  q^2M_{40}
+  +2q(3g^2+1)M_{22}
+  \nonumber\\
+  &\hspace{3.2em}{}+\left(g^4+\frac{2g^2}{3}+1\right)M_{04}
+  \bigg].
+  \label{eq:rot_m04}
+\end{align}
+Equations~\eqref{eq:rot_m22} and \eqref{eq:rot_m04} use isotropy in the
+two-dimensional transverse plane, which implies
+$\langle v_{t,1}^2v_{t,2}^2\rangle=M_{04}/3$.  Each rotated raw moment is
+multiplied by the same actual-pair and profile weight and integrated into its
+corresponding $J_{pq}$ before recentering.
+
+
+\section{Ordered-channel validation}
+\label{app:ordered_validation}
+
+Figure~\ref{fig:ordered_channels} shows the second-order two-halo closure
+before channel combination.  The analytical auto-sample has equal $cs$ and
+$sc$ predictions after interchanging mass axes, whereas the two mock estimates
+use independent type-specific anchor samples.  Their scatter is therefore a
+useful check that ordered bookkeeping is retained through the estimator.
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=0.97\textwidth]
+  {figures/two_halo_ordered_channels.png}
+  \caption{Ordered-channel comparison for the two-halo mean radial velocity
+  (top), radial variance (middle) and one-component transverse variance
+  (bottom).  Columns show $cc$, $cs$, $sc$ and $ss$.  Blue points and orange
+  curves denote the independently measured HOD mock and analytical prediction;
+  their uncertainty conventions match Fig.~\ref{fig:twohalo_all}.  The
+  annotation in each panel gives the fraction of radial bins within the
+  combined $2\sigma$ interval.}
+  \label{fig:ordered_channels}
+\end{figure*}
+
+
+\bsp
+\label{lastpage}
+\end{document}

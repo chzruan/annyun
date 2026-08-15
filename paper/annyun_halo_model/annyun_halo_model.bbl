@@ -1,0 +1,86 @@
+\begin{thebibliography}{}
+\makeatletter
+\relax
+\def\mn@urlcharsother{\let\do\@makeother \do\$\do\&\do\#\do\^\do\_\do\%\do\~}
+\def\mn@doi{\begingroup\mn@urlcharsother \@ifnextchar [ {\mn@doi@}
+  {\mn@doi@[]}}
+\def\mn@doi@[#1]#2{\def\@tempa{#1}\ifx\@tempa\@empty \href
+  {http://dx.doi.org/#2} {doi:#2}\else \href {http://dx.doi.org/#2} {#1}\fi
+  \endgroup}
+\def\mn@eprint#1#2{\mn@eprint@#1:#2::\@nil}
+\def\mn@eprint@arXiv#1{\href {http://arxiv.org/abs/#1} {{\tt arXiv:#1}}}
+\def\mn@eprint@dblp#1{\href {http://dblp.uni-trier.de/rec/bibtex/#1.xml}
+  {dblp:#1}}
+\def\mn@eprint@#1:#2:#3:#4\@nil{\def\@tempa {#1}\def\@tempb {#2}\def\@tempc
+  {#3}\ifx \@tempc \@empty \let \@tempc \@tempb \let \@tempb \@tempa \fi \ifx
+  \@tempb \@empty \def\@tempb {arXiv}\fi \@ifundefined
+  {mn@eprint@\@tempb}{\@tempb:\@tempc}{\expandafter \expandafter \csname
+  mn@eprint@\@tempb\endcsname \expandafter{\@tempc}}}
+
+\bibitem[\protect\citeauthoryear{{Barndorff-Nielsen}}{{Barndorff-Nielsen}}{1997}]{BarndorffNielsen1997}
+{Barndorff-Nielsen} O.~E.,  1997, \mn@doi [Scandinavian Journal of Statistics]
+  {10.1111/1467-9469.00045}, 24, 1
+
+\bibitem[\protect\citeauthoryear{{Berlind} \& {Weinberg}}{{Berlind} \&
+  {Weinberg}}{2002}]{BerlindWeinberg2002}
+{Berlind} A.~A.,  {Weinberg} D.~H.,  2002, \mn@doi [ApJ] {10.1086/341469}, 575,
+  587
+
+\bibitem[\protect\citeauthoryear{{Bryan} \& {Norman}}{{Bryan} \&
+  {Norman}}{1998}]{BryanNorman1998}
+{Bryan} G.~L.,  {Norman} M.~L.,  1998, \mn@doi [ApJ] {10.1086/305262}, 495, 80
+
+\bibitem[\protect\citeauthoryear{{Cooray} \& {Sheth}}{{Cooray} \&
+  {Sheth}}{2002}]{CooraySheth2002}
+{Cooray} A.,  {Sheth} R.,  2002, \mn@doi [Physics Reports]
+  {10.1016/S0370-1573(02)00276-4}, 372, 1
+
+\bibitem[\protect\citeauthoryear{{Duffy}, {Schaye}, {Kay}  \& {Dalla
+  Vecchia}}{{Duffy} et~al.}{2008}]{DuffyEtAl2008}
+{Duffy} A.~R.,  {Schaye} J.,  {Kay} S.~T.,   {Dalla Vecchia} C.,  2008, \mn@doi
+  [MNRAS] {10.1111/j.1745-3933.2008.00537.x}, 390, L64
+
+\bibitem[\protect\citeauthoryear{{Fisher}}{{Fisher}}{1995}]{Fisher1995}
+{Fisher} K.~B.,  1995, \mn@doi [ApJ] {10.1086/175980}, 448, 494
+
+\bibitem[\protect\citeauthoryear{{Hamilton}}{{Hamilton}}{2000}]{Hamilton2000}
+{Hamilton} A. J.~S.,  2000, \mn@doi [MNRAS] {10.1046/j.1365-8711.2000.03071.x},
+  312, 257
+
+\bibitem[\protect\citeauthoryear{{Ludlow}, {Bose}, {Angulo}  et~al.}{{Ludlow}
+  et~al.}{2016}]{LudlowEtAl2016}
+{Ludlow} A.~D.,  {Bose} S.,  {Angulo} R.~E.,   et~al., 2016, \mn@doi [MNRAS]
+  {10.1093/mnras/stw1046}, 460, 1214
+
+\bibitem[\protect\citeauthoryear{{Navarro}, {Frenk}  \& {White}}{{Navarro}
+  et~al.}{1997}]{NavarroEtAl1997}
+{Navarro} J.~F.,  {Frenk} C.~S.,   {White} S. D.~M.,  1997, \mn@doi [ApJ]
+  {10.1086/304888}, 490, 493
+
+\bibitem[\protect\citeauthoryear{{Ruan}, {Li}, {Baugh}, {Bose}, {Eggemeier}  \&
+  {Mota}}{{Ruan} et~al.}{2026}]{RuanEtAl2026}
+{Ruan} C.-Z.,  {Li} B.,  {Baugh} C.~M.,  {Bose} S.,  {Eggemeier} A.,   {Mota}
+  D.~F.,  2026, \mn@doi [arXiv e-prints] {10.48550/arXiv.2603.10179}, p.
+  arXiv:2603.10179
+
+\bibitem[\protect\citeauthoryear{{Sheth}, {Diaferio}, {Hui}  \&
+  {Scoccimarro}}{{Sheth} et~al.}{2001}]{ShethEtAl2001}
+{Sheth} R.~K.,  {Diaferio} A.,  {Hui} L.,   {Scoccimarro} R.,  2001, \mn@doi
+  [MNRAS] {10.1046/j.1365-8711.2001.04457.x}, 326, 463
+
+\bibitem[\protect\citeauthoryear{{Shirasaki}, {Huff}, {Markovic}  \&
+  {Rhodes}}{{Shirasaki} et~al.}{2021}]{ShirasakiEtAl2021}
+{Shirasaki} M.,  {Huff} E.~M.,  {Markovic} K.,   {Rhodes} J.~D.,  2021, \mn@doi
+  [ApJ] {10.3847/1538-4357/abcc68}, 907, 38
+
+\bibitem[\protect\citeauthoryear{{Slosar}, {Seljak}  \& {Tasitsiomi}}{{Slosar}
+  et~al.}{2006}]{SlosarEtAl2006}
+{Slosar} A.,  {Seljak} U.,   {Tasitsiomi} A.,  2006, \mn@doi [MNRAS]
+  {10.1111/j.1365-2966.2005.09943.x}, 366, 1455
+
+\bibitem[\protect\citeauthoryear{{Zheng} et~al.,}{{Zheng}
+  et~al.}{2005}]{ZhengEtAl2005}
+{Zheng} Z.,  et~al., 2005, \mn@doi [ApJ] {10.1086/466510}, 633, 791
+
+\makeatother
+\end{thebibliography}
