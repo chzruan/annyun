@@ -1,0 +1,373 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{\texttt{annyun}: Physics Summary of the Halo Model and HOD Module}
+\author{}
+\date{}
+
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\Nc}{N_{\mathrm{c}}}
+\newcommand{\Ns}{N_{\mathrm{s}}}
+\newcommand{\ngal}{n_{\mathrm{g}}}
+\newcommand{\ncen}{n_{\mathrm{c}}}
+\newcommand{\nsat}{n_{\mathrm{s}}}
+\newcommand{\fc}{f_{\mathrm{c}}}
+\newcommand{\fs}{f_{\mathrm{s}}}
+\newcommand{\xigg}{\xi_{\mathrm{gg}}}
+\newcommand{\xihh}{\xi_{\mathrm{hh}}}
+\newcommand{\Phh}{P_{\mathrm{hh}}}
+\newcommand{\Pgg}{P_{\mathrm{gg}}}
+\newcommand{\us}{u_{\mathrm{s}}}
+\newcommand{\usk}{\tilde{u}_{\mathrm{s}}}
+\newcommand{\lss}{\lambda_{\mathrm{ss}}}
+\newcommand{\logM}{\log_{10} M}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+\texttt{annyun} implements a real-space halo-model calculation for galaxy
+clustering with a halo occupation distribution (HOD).  The user supplies the
+halo mass function and the mass-binned halo--halo two-point correlation
+function.  The module combines these ingredients with a chosen HOD and a
+satellite profile to predict galaxy number density, the real-space galaxy
+correlation function, and the galaxy power spectrum, with a decomposition into
+central--satellite, satellite--satellite, and two-halo components.  It also
+contains a mock-population routine that places centrals and satellites in halo
+catalogues using the same HOD moment convention as the theory calculation.
+\end{abstract}
+
+\section{Scope and Conventions}
+
+The module is intentionally narrow.  A \texttt{HaloModel} instance represents
+one cosmology, one redshift, one halo mass grid, and one set of real-space
+halo-clustering ingredients.  Redshift-space distortions, velocities, assembly
+bias, higher-order statistics, and theory-side generation of the halo mass
+function are outside the current scope.
+
+The numerical conventions are:
+\begin{itemize}
+  \item lengths are comoving $h^{-1}\,\mathrm{Mpc}$;
+  \item wavenumbers are $h\,\mathrm{Mpc}^{-1}$;
+  \item masses are $h^{-1}\,M_\odot$;
+  \item $\log M$ means $\log_{10}(M/[h^{-1}M_\odot])$;
+  \item mass integrals are evaluated on a shared $\log M$ grid, so the
+        measure is $\dd\log M$ and the mass function is
+        $\dd n/\dd\log M$.
+\end{itemize}
+
+The required halo-model ingredients are:
+\begin{align}
+  \frac{\dd n}{\dd\log M}(M), \qquad
+  \xihh(r\mid M_1,M_2), \qquad
+  \us(r\mid M), \qquad
+  \usk(k\mid M).
+\end{align}
+The module can compute the NFW profile factors internally, but it does not
+derive the halo mass function or halo--halo clustering from first principles.
+
+\section{Halo Occupation Distribution}
+
+\subsection{Zheng HOD}
+
+The shipped HOD is a Zheng-style central-plus-satellite model.  For a halo of
+mass $M$,
+\begin{align}
+  \langle \Nc\rangle(M)
+    &= \frac{1}{2}
+       \left[
+       1 + \operatorname{erf}\left(
+       \frac{\logM - \log M_{\mathrm{cut}}}{\sqrt{2}\,\sigma}
+       \right)
+       \right],
+  \\
+  \langle \Ns\rangle(M)
+    &= \langle \Nc\rangle(M)
+       \left[
+       \frac{M - \kappa M_{\mathrm{cut}}}{M_1}
+       \right]^\alpha
+       \Theta(M-\kappa M_{\mathrm{cut}}),
+\end{align}
+where $\Theta$ is a cutoff: the satellite mean is set to zero below
+$\kappa M_{\mathrm{cut}}$.  The parameters are
+\begin{align}
+  \{\log M_{\mathrm{cut}}, \log M_1, \alpha, \sigma, \kappa\}.
+\end{align}
+
+\subsection{Moment Convention}
+
+The default HOD moment convention assumes at most one central galaxy and
+Poisson satellite factorial moments:
+\begin{align}
+  \langle \Nc\Ns\rangle(M) &= \langle \Ns\rangle(M), \\
+  \langle \Ns(\Ns-1)\rangle(M) &= \langle \Ns\rangle^2(M).
+\end{align}
+The first relation should be read as a moment convention for the joint
+central--satellite occupation.  It is not the moment produced by independent
+Bernoulli centrals and Poisson satellites unless special limiting conditions
+hold.  Instead, it encodes the standard assumption that satellite occupation
+already implies the appropriate central--satellite pair moment.
+
+The corresponding galaxy number densities are
+\begin{align}
+  \ncen &= \int \dd\log M\,
+        \frac{\dd n}{\dd\log M}\,
+        \langle \Nc\rangle(M),\\
+  \nsat &= \int \dd\log M\,
+        \frac{\dd n}{\dd\log M}\,
+        \langle \Ns\rangle(M),\\
+  \ngal &= \ncen+\nsat,
+\end{align}
+with central and satellite fractions
+\begin{align}
+  \fc = \frac{\ncen}{\ngal}, \qquad
+  \fs = \frac{\nsat}{\ngal}.
+\end{align}
+
+\section{Halo Radii, Concentrations, and Satellite Profiles}
+
+The module uses an NFW number-density profile for satellites, normalized to
+unit integral inside the halo radius:
+\begin{align}
+  \int_0^{R_h} 4\pi r^2 \us(r\mid M)\,\dd r = 1.
+\end{align}
+For concentration $c$ and scale radius $r_s=R_h/c$,
+\begin{align}
+  \us(r\mid M)
+  =
+  \frac{1}{
+    4\pi r_s^3\,\mu(c)\,x(1+x)^2
+  },
+  \qquad
+  x=\frac{r}{r_s},
+  \qquad
+  \mu(c)=\ln(1+c)-\frac{c}{1+c},
+\end{align}
+for $0<r\le R_h$, and zero outside $R_h$.
+
+The halo radius is computed from a spherical overdensity definition:
+\begin{align}
+  R_h(M,z)
+  =
+  \left[
+  \frac{3M}{4\pi \Delta\,\rho_{\mathrm{ref}}(z)}
+  \right]^{1/3}.
+\end{align}
+Supported definitions are $200m$, $200c$, and virial.  The concentration
+relation is pluggable; the current implementation includes Duffy et al.\
+2008-style power laws and a Ludlow-style fit.
+
+The Fourier-space NFW profile, $\usk(k\mid M)$, is computed analytically and
+normalized so that $\usk(k\rightarrow 0\mid M)=1$.  The satellite--satellite
+profile convolution is
+\begin{align}
+  \lss(r\mid M)
+  =
+  \int \dd^3x\,
+  \us(\bm{x}\mid M)\,
+  \us(\bm{x}+\bm{r}\mid M)
+  =
+  \mathcal{F}^{-1}
+  \left[
+  \usk^2(k\mid M)
+  \right](r).
+\end{align}
+
+\section{Galaxy Two-Point Function}
+
+\subsection{Component Decomposition}
+
+The galaxy two-point correlation function is decomposed by central/satellite
+type and by whether the pair lives in one halo or two halos:
+\begin{align}
+  \xigg(r)
+  &=
+  \fc^2\,\xi_{\mathrm{cc}}^{2h}(r)
+  + 2\fc\fs\,
+    \left[
+      \xi_{\mathrm{cs}}^{1h}(r)
+      + \xi_{\mathrm{cs}}^{2h}(r)
+    \right]
+  + \fs^2\,
+    \left[
+      \xi_{\mathrm{ss}}^{1h}(r)
+      + \xi_{\mathrm{ss}}^{2h}(r)
+    \right].
+\end{align}
+There is no one-halo central--central term because a halo hosts at most one
+central galaxy.
+
+\subsection{One-Halo Terms}
+
+The central--satellite one-halo term is
+\begin{align}
+  \xi_{\mathrm{cs}}^{1h}(r)
+  =
+  \frac{1}{\ncen\nsat}
+  \int \dd\log M\,
+  \frac{\dd n}{\dd\log M}\,
+  \langle \Nc\Ns\rangle(M)\,
+  \us(r\mid M).
+\end{align}
+The satellite--satellite one-halo term is
+\begin{align}
+  \xi_{\mathrm{ss}}^{1h}(r)
+  =
+  \frac{1}{\nsat^2}
+  \int \dd\log M\,
+  \frac{\dd n}{\dd\log M}\,
+  \langle \Ns(\Ns-1)\rangle(M)\,
+  \lss(r\mid M).
+\end{align}
+The module evaluates these directly in configuration space and then transforms
+them to Fourier space for the returned component power spectra.
+
+\subsection{Two-Halo Terms}
+
+The central--central two-halo term uses the supplied mass-binned halo
+correlation function:
+\begin{align}
+  \xi_{\mathrm{cc}}^{2h}(r)
+  =
+  \frac{1}{\ncen^2}
+  \int \dd\log M_1\,\frac{\dd n}{\dd\log M_1}\,
+  \langle \Nc\rangle(M_1)
+  \int \dd\log M_2\,\frac{\dd n}{\dd\log M_2}\,
+  \langle \Nc\rangle(M_2)\,
+  \xihh(r\mid M_1,M_2).
+\end{align}
+
+The central--satellite and satellite--satellite two-halo terms are most
+naturally written in Fourier space:
+\begin{align}
+  P_{\mathrm{cs}}^{2h}(k)
+  &=
+  \frac{1}{\ncen\nsat}
+  \int \dd\log M_1\,\frac{\dd n}{\dd\log M_1}\,
+  \langle \Nc\rangle(M_1)
+  \nonumber\\
+  &\quad\times
+  \int \dd\log M_2\,\frac{\dd n}{\dd\log M_2}\,
+  \langle \Ns\rangle(M_2)\,
+  \Phh(k\mid M_1,M_2)\,
+  \usk(k\mid M_2),
+\end{align}
+and
+\begin{align}
+  P_{\mathrm{ss}}^{2h}(k)
+  &=
+  \frac{1}{\nsat^2}
+  \int \dd\log M_1\,\frac{\dd n}{\dd\log M_1}\,
+  \langle \Ns\rangle(M_1)\,\usk(k\mid M_1)
+  \nonumber\\
+  &\quad\times
+  \int \dd\log M_2\,\frac{\dd n}{\dd\log M_2}\,
+  \langle \Ns\rangle(M_2)\,\usk(k\mid M_2)\,
+  \Phh(k\mid M_1,M_2).
+\end{align}
+The configuration-space counterparts are obtained by an inverse spherical
+Hankel transform.
+
+\section{Fourier Transform Convention}
+
+The code uses isotropic order-zero Hankel transforms through \texttt{mcfit}.
+The relevant convention is
+\begin{align}
+  P(k)
+  &=
+  4\pi \int_0^\infty r^2\,\xi(r)\,j_0(kr)\,\dd r,\\
+  \xi(r)
+  &=
+  \frac{1}{2\pi^2}
+  \int_0^\infty k^2\,P(k)\,j_0(kr)\,\dd k,
+\end{align}
+where $j_0(x)=\sin(x)/x$.  The supplied $\xihh(r\mid M_1,M_2)$ is transformed
+to $\Phh(k\mid M_1,M_2)$ and cached.  Each component is returned in both
+$r$-space and $k$-space.
+
+\section{Mock Population Physics}
+
+The function \texttt{populate\_hod} creates a mock galaxy catalogue from halo
+positions and masses.  Centrals are placed at halo centres.  Satellites are
+placed isotropically around the host centre with radii drawn from the same NFW
+profile used by the theory side, and positions are wrapped periodically into
+the simulation box.
+
+To match the HOD moments used in the theory calculation, satellites are drawn
+from
+\begin{align}
+  N_{\mathrm{sat}} \sim \operatorname{Poisson}(\lambda_s),
+  \qquad
+  \lambda_s = \langle \Ns\rangle(M),
+\end{align}
+and any halo with $N_{\mathrm{sat}}>0$ is assigned a central.  For halos with
+zero satellites, the central is drawn with conditional probability
+\begin{align}
+  P(\Nc=1\mid N_{\mathrm{sat}}=0)
+  =
+  \frac{
+    \langle \Nc\rangle
+    -
+    \left(1-e^{-\lambda_s}\right)
+  }{
+    e^{-\lambda_s}
+  }.
+\end{align}
+This construction gives
+\begin{align}
+  E[\Nc] = \langle \Nc\rangle,
+  \qquad
+  E[N_{\mathrm{sat}}] = \langle \Ns\rangle,
+  \qquad
+  E[\Nc N_{\mathrm{sat}}] = \langle \Ns\rangle,
+  \qquad
+  E[N_{\mathrm{sat}}(N_{\mathrm{sat}}-1)] = \langle \Ns\rangle^2,
+\end{align}
+provided
+\begin{align}
+  1-e^{-\lambda_s} \le \langle \Nc\rangle.
+\end{align}
+If this feasibility condition fails, the requested HOD moments cannot be
+realized by this Poisson satellite prescription while forcing satellite hosts
+to have centrals, and the implementation raises an error.
+
+Satellite radii are sampled from the exact NFW cumulative distribution
+\begin{align}
+  F(r\mid c)
+  =
+  \frac{\mu(r/r_s)}{\mu(c)},
+  \qquad
+  \mu(x)=\ln(1+x)-\frac{x}{1+x},
+\end{align}
+using a bracketed Newton inversion.
+
+\section{Numerical Data Flow}
+
+At construction time, \texttt{HaloModel} validates the grids and caches:
+\begin{itemize}
+  \item the symmetrized halo--halo correlation cube
+        $\xihh(r\mid M_i,M_j)$;
+  \item its transform $\Phh(k\mid M_i,M_j)$;
+  \item halo radii and concentrations;
+  \item $\us(r\mid M_i)$, $\usk(k\mid M_i)$, and $\lss(r\mid M_i)$.
+\end{itemize}
+At call time, \texttt{galaxy\_clustering(hod)} evaluates the HOD arrays on the
+same mass grid and performs the one- and two-dimensional mass integrals.  This
+separation is important for HOD parameter scans: expensive profile and
+halo-clustering transforms are reused across HOD calls.
+
+\section{Limitations}
+
+The physical interpretation is limited by the supplied ingredients.  The code
+does not enforce consistency between the mass definition of the input halo
+catalogue, the halo mass function, the halo--halo correlation cube, and the
+chosen NFW halo definition.  It also assumes the halo occupation depends only
+on mass.  Redshift-space distortions, pairwise velocities, velocity bias, and
+assembly bias are not modeled.
+
+\end{document}
