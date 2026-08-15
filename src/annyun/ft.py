@@ -1,19 +1,37 @@
 """mcfit-based Hankel transforms (real-space 2PCF <-> Fourier power spectrum)."""
 
+from functools import lru_cache
+
 import numpy as np
 from mcfit import xi2P, P2xi
 
 
+@lru_cache(maxsize=16)
+def _build_transform(kind, shape, data):
+    """Construct (and reuse) an mcfit transform for one grid.
+
+    The transform precomputes coefficients from the grid alone, so rebuilding
+    it for every call is pure setup cost -- and ``paired_k_from_r`` is called
+    once per regrid, which happens per component per evaluation.
+    """
+    grid = np.frombuffer(data, dtype=float).reshape(shape).copy()
+    factory = xi2P if kind == "xi2P" else P2xi
+    return factory(grid, l=0, lowring=True)
+
+
+def _transform(kind, grid):
+    array = np.ascontiguousarray(np.asarray(grid, dtype=float))
+    return _build_transform(kind, array.shape, array.tobytes())
+
+
 def paired_k_from_r(r):
     """Return mcfit's paired log-spaced k grid for a given log-spaced r."""
-    H = xi2P(np.asarray(r), l=0, lowring=True)
-    return np.asarray(H.y)
+    return np.asarray(_transform("xi2P", r).y)
 
 
 def paired_r_from_k(k):
     """Return mcfit's paired log-spaced r grid for a given log-spaced k."""
-    H = P2xi(np.asarray(k), l=0, lowring=True)
-    return np.asarray(H.y)
+    return np.asarray(_transform("P2xi", k).y)
 
 
 def _move_axis_to_last(a, axis):
@@ -63,12 +81,29 @@ def interp_along_last_logx(x_old, values, x_new, *, bounds_error=True):
             f"x_new range [{x_new[0]:.6g}, {x_new[-1]:.6g}] falls outside "
             f"x_old range [{x_old[0]:.6g}, {x_old[-1]:.6g}]"
         )
-    flat = values.reshape(-1, x_old.size)
-    out = np.empty((flat.shape[0], x_new.size), dtype=float)
+    if x_old.size == 1:
+        return np.broadcast_to(
+            values[..., :1], values.shape[:-1] + (x_new.size,)
+        ).copy()
+    # Every row shares x_old and x_new, so the bracketing search is identical
+    # for all of them; doing it once turns a per-row np.interp loop over
+    # N_M**2 rows into a single gather. The arithmetic below is np.interp's own
+    # (fp[i] + slope * (x - xp[i]), then clamped outside the source range), so
+    # this stays bit-identical to the loop it replaces.
     log_old = np.log(x_old)
     log_new = np.log(x_new)
-    for i in range(flat.shape[0]):
-        out[i] = np.interp(log_new, log_old, flat[i])
+    index = np.clip(np.searchsorted(log_old, log_new) - 1, 0, log_old.size - 2)
+    lower_x = log_old[index]
+    flat = values.reshape(-1, x_old.size)
+    lower_y = flat[:, index]
+    slope = (flat[:, index + 1] - lower_y) / (log_old[index + 1] - lower_x)
+    out = lower_y + slope * (log_new - lower_x)
+    below = log_new < log_old[0]
+    above = log_new > log_old[-1]
+    if np.any(below):
+        out[:, below] = flat[:, :1]
+    if np.any(above):
+        out[:, above] = flat[:, -1:]
     return out.reshape(values.shape[:-1] + (x_new.size,))
 
 
@@ -89,14 +124,12 @@ def xi2pk_along_axis(r, xi, axis=-1):
     r = np.asarray(r)
     xi = np.asarray(xi)
     xi_moved, perm = _move_axis_to_last(xi, axis)
-    flat = xi_moved.reshape(-1, r.size)
-    H = xi2P(r, l=0, lowring=True)
+    # mcfit transforms along the last axis of an N-D input, so the whole cube
+    # goes through in one call instead of N_M**2 python-level calls.
+    H = _transform("xi2P", r)
     k = np.asarray(H.y)
-    Pk = np.empty_like(flat)
-    for i in range(flat.shape[0]):
-        _, Pk[i] = H(flat[i], extrap=False)
-    Pk_cube = Pk.reshape(xi_moved.shape)
-    return k, _move_axis_back(Pk_cube, perm)
+    _, Pk = H(np.ascontiguousarray(xi_moved, dtype=float), extrap=False)
+    return k, _move_axis_back(np.asarray(Pk), perm)
 
 
 def pk2xi_along_axis(k, Pk, axis=-1):
@@ -116,11 +149,7 @@ def pk2xi_along_axis(k, Pk, axis=-1):
     k = np.asarray(k)
     Pk = np.asarray(Pk)
     Pk_moved, perm = _move_axis_to_last(Pk, axis)
-    flat = Pk_moved.reshape(-1, k.size)
-    H = P2xi(k, l=0, lowring=True)
+    H = _transform("P2xi", k)
     r = np.asarray(H.y)
-    xi = np.empty_like(flat)
-    for i in range(flat.shape[0]):
-        _, xi[i] = H(flat[i], extrap=False)
-    xi_cube = xi.reshape(Pk_moved.shape)
-    return r, _move_axis_back(xi_cube, perm)
+    _, xi = H(np.ascontiguousarray(Pk_moved, dtype=float), extrap=False)
+    return r, _move_axis_back(np.asarray(xi), perm)
