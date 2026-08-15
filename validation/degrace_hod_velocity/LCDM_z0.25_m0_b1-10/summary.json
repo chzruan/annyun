@@ -1,0 +1,157 @@
+{
+  "catalogues": {
+    "mean_centrals_per_box": 901065.7,
+    "mean_satellites_per_box": 169866.4,
+    "total_galaxies": 10709321
+  },
+  "configuration": {
+    "anchors_per_galaxy_type_per_box": 128,
+    "box_size_mpc_over_h": 1024.0,
+    "boxes": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "gravity": "LCDM",
+    "hod": {
+      "alpha": 1.0,
+      "kappa": 1.0,
+      "logM1": 13.8,
+      "logMcut": 12.7,
+      "name": "ZhengHOD",
+      "sigma": 0.3
+    },
+    "imodel": 0,
+    "mass_edges_log10_msun_over_h": [
+      12.5,
+      13.0,
+      13.5,
+      14.0,
+      14.5
+    ],
+    "profile_geometry": "host_center",
+    "r_edges_mpc_over_h": [
+      0.0,
+      2.5,
+      5.0,
+      7.5,
+      10.0,
+      12.5,
+      15.0,
+      17.5,
+      20.0,
+      22.5,
+      25.0,
+      27.5,
+      30.0,
+      32.5,
+      35.0,
+      37.5,
+      40.0,
+      42.5,
+      45.0,
+      47.5,
+      50.0,
+      52.5,
+      55.0,
+      57.5,
+      60.0,
+      62.5,
+      65.0,
+      67.5,
+      70.0,
+      72.5,
+      75.0,
+      77.5,
+      80.0,
+      82.5,
+      85.0,
+      87.5,
+      90.0,
+      92.5,
+      95.0,
+      97.5,
+      100.0,
+      102.5,
+      105.0,
+      107.5,
+      110.0,
+      112.5,
+      115.0,
+      117.5,
+      120.0,
+      122.5,
+      125.0,
+      127.5,
+      130.0,
+      132.5,
+      135.0,
+      137.5,
+      140.0,
+      142.5,
+      145.0,
+      147.5,
+      150.0
+    ],
+    "redshift": 0.25,
+    "satellite_profile": "NFWProfile(duffy08, 200m)",
+    "seed": 360717,
+    "two_halo_profile": "point",
+    "velocity_bias": {
+      "alpha_c": 0.2,
+      "alpha_s": 1.0,
+      "sigma_c_sq": 2500.0,
+      "sigma_s_sq": 62500.0,
+      "sigma_vir_km_s": 250.0
+    }
+  },
+  "interpretation": "Fractions are diagnostic two-sigma closure rates using quadrature-combined delete-one-box jackknife errors for the galaxy mock and empirical halo inputs.",
+  "limitations": [
+    "The two-halo test uses the host-centre, point-satellite approximation.",
+    "The empirical halo inputs use broad 0.5-dex mass bins and sampled anchors.",
+    "One-halo normalized moments are validated exactly, but the coarse linear halo-pair radius grid is not suitable for a one-halo profile-density test.",
+    "Constant sigma_vir is intentional: it isolates moment algebra from within-bin velocity-dispersion quadrature error."
+  ],
+  "minimum_sampled_pairs_per_cell": 10000,
+  "one_halo_gaussian_relations": {
+    "cells": 32,
+    "fraction_within_2sigma": 0.96875,
+    "maximum_abs_z": 2.282066311429834,
+    "median_abs_z": 0.727296614666209
+  },
+  "scored_range_mpc_over_h": [
+    15.0,
+    100.0
+  ],
+  "two_halo_all_galaxy_moments": {
+    "cells": 272,
+    "fraction_within_2sigma": 1.0,
+    "maximum_abs_z": 1.7387669571352327,
+    "median_abs_z": 0.30963211265596485
+  },
+  "two_halo_higher_order": {
+    "cells": 585,
+    "fraction_within_2sigma": 0.976068376068376,
+    "maximum_abs_z": 2.72933212737034,
+    "median_abs_z": 0.5150850660048228
+  },
+  "two_halo_pair_density": {
+    "cells": 151,
+    "fraction_within_2sigma": 0.9735099337748344,
+    "maximum_abs_z": 2.4774436621106273,
+    "median_abs_z": 0.5044600835541511
+  },
+  "two_halo_second_order": {
+    "cells": 351,
+    "fraction_within_2sigma": 0.9772079772079773,
+    "maximum_abs_z": 2.7398056352394566,
+    "median_abs_z": 0.5692503382077858
+  }
+}
