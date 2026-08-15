@@ -246,6 +246,23 @@ class _MomentDensityInterpolator:
 
 
 @dataclass(frozen=True)
+class StreamingTruncationSensitivity:
+    """Shift in ``xi_s`` between the configured ``y_max`` and a wider one.
+
+    A *sensitivity* diagnostic only: agreement between two ranges bounds
+    neither the error of the wider one nor the untruncated limit, so
+    ``convergence_claim`` is always ``False``.
+    """
+
+    y_max: float
+    wider_y_max: float
+    delta_xi: FloatArray
+    maximum_absolute_delta: float
+    maximum_relative_delta: float
+    convergence_claim: bool = False
+
+
+@dataclass(frozen=True)
 class StreamingCorrelationResult:
     """Redshift-space pair density and correlation on an outer ``(s, mu)`` grid."""
 
@@ -286,6 +303,22 @@ class GalaxyStreamingModel:
     invalid_pdf : {'raise', 'gaussian'}, default 'raise'
         Policy for active LOS moments outside the finite NIG domain. Gaussian
         fallback is never silent and its evaluation count is returned.
+    y_max, n_y : float, int
+        Half-range and Gauss-Legendre order of the real-space line-of-sight
+        quadrature.
+
+        These set how wide an ``r`` grid the velocity moments must cover, which
+        is decided much earlier when the ``HaloModel`` is built. The quadrature
+        needs ``r = sqrt(s_perp**2 + y**2)`` for every node, so it reaches out
+        to just past ``y_max`` and, at ``mu = 1``, down to the smallest
+        ``|y|`` node -- about ``0.7 Mpc/h`` for the defaults. Moments that do
+        not span that raise rather than extrapolate.
+
+        Truncating at ``y_max`` also biases ``xi_s`` directly, since the
+        ``1`` in ``1 + xi`` only cancels once the quadrature captures
+        essentially all of the PDF -- and NIG tails are heavier than the
+        Gaussian ones this default was sized for.
+        :meth:`truncation_sensitivity` measures that.
     """
 
     def __init__(
@@ -538,6 +571,62 @@ class GalaxyStreamingModel:
             },
         )
 
+    def truncation_sensitivity(
+        self,
+        s: ArrayLike,
+        mu: ArrayLike,
+        *,
+        factor: float = 2.0,
+    ) -> StreamingTruncationSensitivity:
+        """Re-evaluate with a wider ``y`` range and report the shift in ``xi_s``.
+
+        The ``1`` in ``1 + xi`` only cancels once the ``y`` quadrature captures
+        essentially all of the line-of-sight PDF, so truncating at ``y_max``
+        biases ``xi_s`` directly -- and NIG tails are heavier than the Gaussian
+        ones the default was sized for. Nothing else measures that.
+
+        A wider range is used rather than a normalization check because the
+        moments vary with ``r`` along the integration path, so the integrand is
+        a family of PDFs rather than one: its integral is not unity even
+        untruncated, and comparing it to one would measure the wrong thing.
+
+        Like the package's other coarsening diagnostics this makes no
+        convergence claim. It needs the moment ``r`` grid to reach past the
+        widened range, and raises with the usual message if it does not.
+        """
+        factor = float(factor)
+        if not np.isfinite(factor) or factor <= 1.0:
+            raise ValueError("factor must be finite and greater than 1")
+        # Scale the quadrature order with the range. The integrand is sharply
+        # peaked near y = s_parallel, so widening at fixed n_y thins the nodes
+        # under that peak and the comparison would measure resolution rather
+        # than truncation -- and would look worse the further out it reached.
+        wider_n_y = 2 * int(np.ceil(self.n_y * factor / 2.0))
+        wider = GalaxyStreamingModel(
+            self.velocity_moments,
+            velocity_per_distance=self.velocity_per_distance,
+            pdf_model=self.pdf_model,
+            decomposition=self.decomposition,
+            invalid_pdf=self.invalid_pdf,
+            y_max=self.y_max * factor,
+            n_y=wider_n_y,
+            radius_chunk_size=self.radius_chunk_size,
+            numerical_tolerance=self.numerical_tolerance,
+        )
+        here = self.correlation(s, mu).xi
+        there = wider.correlation(s, mu).xi
+        delta = here - there
+        scale = np.maximum(np.abs(there), np.abs(here))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            relative = np.where(scale > 0.0, np.abs(delta) / scale, 0.0)
+        return StreamingTruncationSensitivity(
+            y_max=self.y_max,
+            wider_y_max=wider.y_max,
+            delta_xi=delta,
+            maximum_absolute_delta=float(np.max(np.abs(delta), initial=0.0)),
+            maximum_relative_delta=float(np.max(relative, initial=0.0)),
+        )
+
     def xi_s_smu(self, s: ArrayLike, mu: ArrayLike) -> FloatArray:
         """Convenience method returning only the outer-grid correlation."""
         return self.correlation(s, mu).xi
@@ -557,7 +646,20 @@ class GalaxyStreamingModel:
         if n_mu < 2:
             raise ValueError("n_mu must be at least 2")
         nodes, weights = legendre.leggauss(n_mu)
-        xi = self.correlation(s, nodes).xi
+        # xi_s is even in mu for this plane-parallel autocorrelation: under
+        # (mu -> -mu, y -> -y) the velocity and the LOS mean both flip and the
+        # integral is invariant. Gauss-Legendre nodes are symmetric about zero,
+        # so evaluating one hemisphere and mirroring halves the PDF
+        # evaluations exactly -- and there are a lot of them, one per
+        # (s, mu, y, component).
+        nonnegative = nodes >= 0.0
+        evaluated = self.correlation(s, nodes[nonnegative]).xi
+        xi = np.empty((evaluated.shape[0], n_mu), dtype=float)
+        xi[:, nonnegative] = evaluated
+        negative = nodes < 0.0
+        if np.any(negative):
+            positive_of_evaluated = nodes[nonnegative] > 0.0
+            xi[:, negative] = evaluated[:, positive_of_evaluated][:, ::-1]
         output: dict[int, FloatArray] = {}
         for ell in range(0, ell_max + 1, 2):
             polynomial = legendre.Legendre.basis(ell)(nodes)

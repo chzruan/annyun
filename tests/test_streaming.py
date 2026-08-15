@@ -505,3 +505,100 @@ def test_nig_streaming_quadrature_converges_with_order():
         rtol=2e-5,
         atol=2e-6,
     )
+
+
+def test_multipoles_mirror_the_mu_hemisphere_exactly():
+    """xi_s is even in mu, so half the PDF evaluations are redundant.
+
+    Under (mu -> -mu, y -> -y) the velocity and the LOS mean both flip and the
+    integral is invariant, so mirroring must reproduce the full evaluation --
+    including for skewed moments with non-zero mean infall, where the symmetry
+    is least obvious.
+    """
+    from numpy.polynomial import legendre
+
+    result = _result(gamma1=0.6, gamma2=1.4, radial_mean=-3.0)
+    model = GalaxyStreamingModel(
+        result,
+        velocity_per_distance=1.0,
+        pdf_model="nig",
+        decomposition="ordered_channels",
+        y_max=30.0,
+        n_y=64,
+    )
+    s = np.geomspace(2.0, 25.0, 6)
+    n_mu = 24
+    mirrored = model.multipoles(s, ell_max=4, n_mu=n_mu)
+
+    nodes, weights = legendre.leggauss(n_mu)
+    xi_full = model.correlation(s, nodes).xi
+    for ell in (0, 2, 4):
+        reference = (2 * ell + 1) * 0.5 * np.sum(
+            weights[None, :] * xi_full * legendre.Legendre.basis(ell)(nodes)[None, :],
+            axis=1,
+        )
+        np.testing.assert_allclose(mirrored[ell], reference, rtol=1e-12, atol=1e-14)
+
+
+def test_multipoles_mirror_handles_an_odd_mu_order():
+    """An odd Gauss-Legendre order puts a node exactly at mu = 0."""
+    from numpy.polynomial import legendre
+
+    result = _result()
+    model = GalaxyStreamingModel(
+        result,
+        velocity_per_distance=1.0,
+        pdf_model="gaussian",
+        decomposition="total",
+        y_max=20.0,
+        n_y=32,
+    )
+    s = np.geomspace(2.0, 10.0, 4)
+    nodes, weights = legendre.leggauss(15)
+    assert np.any(nodes == 0.0)
+    mirrored = model.multipoles(s, ell_max=2, n_mu=15)
+    xi_full = model.correlation(s, nodes).xi
+    for ell in (0, 2):
+        reference = (2 * ell + 1) * 0.5 * np.sum(
+            weights[None, :] * xi_full * legendre.Legendre.basis(ell)(nodes)[None, :],
+            axis=1,
+        )
+        np.testing.assert_allclose(mirrored[ell], reference, rtol=1e-12, atol=1e-14)
+
+
+def test_truncation_sensitivity_detects_a_too_narrow_y_range():
+    """The 1 in 1 + xi only cancels once the y range captures the PDF."""
+    result = _result(gamma1=0.6, gamma2=1.4, radial_mean=-3.0, r_max=600.0)
+    s = np.geomspace(2.0, 25.0, 5)
+    mu = np.array([0.1, 0.5, 0.9])
+
+    def sensitivity(y_max):
+        model = GalaxyStreamingModel(
+            result,
+            velocity_per_distance=1.0,
+            pdf_model="nig",
+            decomposition="total",
+            y_max=y_max,
+            n_y=128,
+        )
+        return model.truncation_sensitivity(s, mu)
+
+    narrow = sensitivity(10.0)
+    wide = sensitivity(40.0)
+    assert narrow.convergence_claim is False
+    assert narrow.wider_y_max == 20.0
+    assert narrow.delta_xi.shape == (s.size, mu.size)
+    # A badly truncated range is an order-one error; a sufficient one is not.
+    assert narrow.maximum_absolute_delta > 0.1
+    assert wide.maximum_absolute_delta < 1.0e-3
+
+    model = GalaxyStreamingModel(
+        result,
+        velocity_per_distance=1.0,
+        pdf_model="gaussian",
+        decomposition="total",
+        y_max=40.0,
+        n_y=64,
+    )
+    with pytest.raises(ValueError, match="factor must be finite"):
+        model.truncation_sensitivity(s, mu, factor=1.0)

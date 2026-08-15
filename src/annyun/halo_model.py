@@ -1,6 +1,7 @@
 """HaloModel orchestrator: ingest user arrays, precompute derived quantities."""
 
 from collections.abc import Callable
+from functools import cached_property
 import warnings
 import numpy as np
 from numpy.typing import ArrayLike
@@ -25,6 +26,7 @@ from .velocity import (
     combine_one_two_halo_channels,
     convolved_two_halo_velocity_moments,
     one_halo_velocity_moments,
+    require_provider_signature,
     two_halo_velocity_moments,
     validate_evaluated_dispersions,
     validate_evaluated_halo_moments,
@@ -116,24 +118,6 @@ class HaloModel:
         transform_u_s_k = profile.u_k(transform_k, logM, z, cosmo)
         transform_u_s_r = profile.u_r(transform_r, logM, z, cosmo)
 
-        k_paired, P_hh_transform_k = xi2pk_along_axis(
-            transform_r, transform_xi_hh, axis=-1,
-        )
-        if not np.allclose(k_paired, transform_k):
-            raise ValueError("internal transform k grid is inconsistent")
-        P_hh_k = interp_along_last_logx(
-            transform_k, P_hh_transform_k, k, bounds_error=False,
-        )
-
-        r_paired, lambda_ss_transform_r = pk2xi_along_axis(
-            transform_k, transform_u_s_k ** 2, axis=-1,
-        )
-        if not np.allclose(r_paired, transform_r):
-            raise ValueError("internal transform r grid is inconsistent")
-        lambda_ss_r = interp_along_last_logx(
-            transform_r, lambda_ss_transform_r, r,
-        )
-
         # store
         self.cosmo = cosmo
         self.z = z
@@ -153,15 +137,56 @@ class HaloModel:
         self.u_s_k = u_s_k
         self.transform_u_s_k = transform_u_s_k
         self.transform_u_s_r = transform_u_s_r
-        self.lambda_ss_r = lambda_ss_r
-        self.lambda_ss_transform_r = lambda_ss_transform_r
-        self.P_hh_k = P_hh_k
-        self.P_hh_transform_k = P_hh_transform_k
         self._offset_geometry_cache = {}
         # The profiled halo-excess transforms depend only on P_hh and the
         # satellite profiles, both fixed here, so they are cached across HOD
         # evaluations rather than rebuilt per call.
         self._profiled_excess_cache: dict = {}
+
+    # The Hankel transforms below are N_M**2 of them and dominate construction
+    # -- 146 ms at N_M = 64, scaling as N_M**2 -- while `number_densities` and
+    # the HOD-only paths never read them. They are computed on first use and
+    # kept, so nothing recomputes and nothing pays for what it does not touch.
+    # Grid and input validation stays in __init__: bad input should still fail
+    # at construction, not at first observable.
+
+    @cached_property
+    def P_hh_transform_k(self):
+        """``P_hh`` on the internal transform grid, from ``transform_xi_hh``."""
+        k_paired, power = xi2pk_along_axis(
+            self.transform_r, self.transform_xi_hh, axis=-1,
+        )
+        if not np.allclose(k_paired, self.transform_k):
+            raise ValueError("internal transform k grid is inconsistent")
+        return power
+
+    @cached_property
+    def P_hh_k(self):
+        """``P_hh`` regridded onto the user's ``k``."""
+        return interp_along_last_logx(
+            self.transform_k,
+            self.P_hh_transform_k,
+            self.k,
+            bounds_error=False,
+            name="P_hh(k)",
+        )
+
+    @cached_property
+    def lambda_ss_transform_r(self):
+        """Satellite-profile self-convolution on the internal transform grid."""
+        r_paired, values = pk2xi_along_axis(
+            self.transform_k, self.transform_u_s_k ** 2, axis=-1,
+        )
+        if not np.allclose(r_paired, self.transform_r):
+            raise ValueError("internal transform r grid is inconsistent")
+        return values
+
+    @cached_property
+    def lambda_ss_r(self):
+        """Satellite-profile self-convolution on the user's ``r``."""
+        return interp_along_last_logx(
+            self.transform_r, self.lambda_ss_transform_r, self.r,
+        )
 
     @staticmethod
     def _prepare_transform_xi_hh(logM, r, xi_hh, transform_r, transform_xi_hh):
@@ -356,10 +381,12 @@ class HaloModel:
                 n_s
             )
             P_2cs = interp_along_last_logx(
-                self.transform_k, P_2cs_transform, self.k, bounds_error=False,
+                self.transform_k, P_2cs_transform, self.k,
+                bounds_error=False, name="two-halo cs power",
             )
             P_2ss = interp_along_last_logx(
-                self.transform_k, P_2ss_transform, self.k, bounds_error=False,
+                self.transform_k, P_2ss_transform, self.k,
+                bounds_error=False, name="two-halo ss power",
             )
 
         # FT each component to fill out the other domain
@@ -587,6 +614,7 @@ class HaloModel:
             raise ValueError("mass_chunk_size must be positive")
         if not isinstance(halo_moments, HaloPairMomentProvider):
             raise TypeError("halo_moments must implement HaloPairMomentProvider")
+        require_provider_signature(halo_moments, "halo_moments", ("r", "logM"))
 
         direct_supplied = sigma_c_sq is not None or sigma_s_sq is not None
         if velocity_dispersions is not None and direct_supplied:
@@ -610,6 +638,9 @@ class HaloModel:
                 "velocity_dispersions must implement "
                 "GalaxyVelocityDispersionProvider"
             )
+        require_provider_signature(
+            velocity_dispersions, "velocity_dispersions", ("logM",)
+        )
 
         hod_arrays = self._evaluate_hod(hod)
         N_c = hod_arrays["N_c"]
@@ -789,6 +820,18 @@ class HaloModel:
         paired = paired_k_from_r(self.r)
         if paired.size == self.k.size and np.allclose(paired, self.k):
             return arr
+        # np.interp clamps rather than extrapolating, which turns a k grid
+        # wider than mcfit's paired one into a flat tail that looks like a
+        # result. Say so.
+        if self.k[0] < paired[0] or self.k[-1] > paired[-1]:
+            warnings.warn(
+                f"requested k range [{self.k[0]:.6g}, {self.k[-1]:.6g}] extends "
+                f"outside mcfit's paired grid [{paired[0]:.6g}, "
+                f"{paired[-1]:.6g}]; the component power is clamped to its edge "
+                "values there, not extrapolated.",
+                UserWarning,
+                stacklevel=2,
+            )
         return np.interp(np.log(self.k), np.log(paired), arr)
 
     def _regrid_r(self, arr):

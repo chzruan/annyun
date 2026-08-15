@@ -1,5 +1,6 @@
 """mcfit-based Hankel transforms (real-space 2PCF <-> Fourier power spectrum)."""
 
+import warnings
 from functools import lru_cache
 
 import numpy as np
@@ -50,13 +51,18 @@ def _move_axis_back(a, perm):
     return np.transpose(a, inv)
 
 
-def interp_along_last_logx(x_old, values, x_new, *, bounds_error=True):
+def interp_along_last_logx(x_old, values, x_new, *, bounds_error=True, name="field"):
     """Linearly interpolate signed values along the last axis in ``log(x)``.
 
     This is intended for regridding Hankel-transform products between two
     positive logarithmic grids. It interpolates the value itself, not
     ``log(value)``, so signed correlation functions and power spectra are
     handled correctly.
+
+    ``bounds_error=False`` clamps to the end values outside the source range
+    rather than extrapolating, which produces a plausible flat tail instead of
+    an error. That is worth knowing about, so it warns when it actually
+    happens; ``name`` identifies the field in the message.
     """
     x_old = np.asarray(x_old, dtype=float)
     x_new = np.asarray(x_new, dtype=float)
@@ -76,10 +82,19 @@ def interp_along_last_logx(x_old, values, x_new, *, bounds_error=True):
         np.log(x_new[0]) < np.log(x_old[0]) - eps
         or np.log(x_new[-1]) > np.log(x_old[-1]) + eps
     )
-    if bounds_error and out_of_bounds:
-        raise ValueError(
-            f"x_new range [{x_new[0]:.6g}, {x_new[-1]:.6g}] falls outside "
-            f"x_old range [{x_old[0]:.6g}, {x_old[-1]:.6g}]"
+    if out_of_bounds:
+        if bounds_error:
+            raise ValueError(
+                f"x_new range [{x_new[0]:.6g}, {x_new[-1]:.6g}] falls outside "
+                f"x_old range [{x_old[0]:.6g}, {x_old[-1]:.6g}]"
+            )
+        warnings.warn(
+            f"{name} was clamped to its edge values: the requested range "
+            f"[{x_new[0]:.6g}, {x_new[-1]:.6g}] extends outside the available "
+            f"[{x_old[0]:.6g}, {x_old[-1]:.6g}]. The result carries a flat "
+            "tail there, not an extrapolation.",
+            UserWarning,
+            stacklevel=2,
         )
     if x_old.size == 1:
         return np.broadcast_to(

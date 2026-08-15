@@ -83,6 +83,7 @@ from .velocity import (
     isotropic_gaussian_pair_densities,
     moments_from_densities,
     raw_to_central_moments,
+    require_provider_signature,
     validate_variance,
 )
 FloatArray = NDArray[np.float64]
@@ -768,6 +769,7 @@ class BinnedHaloModel:
         provider = self._dispersions_input
         if provider is None or isinstance(provider, PerBinVelocityDispersions):
             return None
+        require_provider_signature(provider, "dispersions", ("logM",))
         evaluated = provider.evaluate(logM=self._nodes)
         if not isinstance(evaluated, GalaxyVelocityDispersions):
             raise TypeError(

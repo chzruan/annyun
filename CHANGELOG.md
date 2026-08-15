@@ -122,8 +122,37 @@
   Gaussian residual the theory assumes, so it validates the moment algebra
   given that model, not the galaxy–halo velocity connection.
 
+- The four places that clamped silently outside their source range now say so.
+  `interp_along_last_logx(bounds_error=False)` warns when it actually clamps,
+  naming the field and both ranges, and `HaloModel._regrid_k` warns when the
+  requested `k` extends past mcfit's paired grid. A flat tail that looks like a
+  result is the one thing the rest of the package refuses to produce.
+- `GalaxyStreamingModel.truncation_sensitivity` re-evaluates with a wider `y`
+  range and reports the shift in `xi_s`. The `1` in `1 + xi` only cancels once
+  the quadrature captures essentially all of the line-of-sight PDF, and NIG
+  tails are heavier than the Gaussian ones the `y_max=120` default was sized
+  for. The quadrature order scales with the range, so the comparison measures
+  truncation rather than resolution. Like the other coarsening diagnostics it
+  makes no convergence claim. The `r`-grid span the streaming quadrature
+  demands is now documented next to `y_max` and `n_y` rather than only in an
+  exception.
+- Providers whose `evaluate` has the wrong signature are named. A
+  `runtime_checkable` Protocol only checks that the method exists, so such a
+  provider used to clear `isinstance` and fail several frames deeper with an
+  unrelated message; the signature is now bound (not called) at the point of
+  the type check.
+
 ### Performance
 
+- `HaloModel` computes its Hankel transform products on first use rather than
+  in `__init__`. They are `N_M**2` transforms and dominate construction, while
+  `number_densities` and the HOD-only paths never read them: construction at
+  `N_M=64` drops from ~146 ms to ~19 ms. Grid and input validation stays eager,
+  so bad input still fails at construction.
+- `multipoles` evaluates one `mu` hemisphere and mirrors it. `xi_s` is even in
+  `mu` for this plane-parallel autocorrelation, so half the PDF evaluations
+  were redundant — an exact 2x, verified against the full evaluation to 1e-16
+  including for skewed moments with non-zero mean infall.
 - mcfit transforms take the whole `(N_M, N_M, N_r)` cube in one call instead of
   `N_M**2` python-level calls, and the transform objects are cached per grid.
   Bit-identical, ~4.6x on the transform itself.
@@ -144,6 +173,11 @@
   `HaloModel` and the integrators is skipped.
 - `BinnedHaloModel._lambda_ss` skips separations beyond `2 R_h`, where the
   convolution vanishes exactly, instead of evaluating the profile there.
+- `benchmarks/benchmark_velocity_moments.py` gains NFW cases with an explicit
+  exclusion wedge. The Gaussian toy profile with `xi_hh = 0` measures neither
+  the cusp, the exclusion handling, nor the profile-normalization gate — which
+  is what actually gates entering the convolved modes — and under-reported the
+  cost of the configuration the paper uses.
 
 ### Fixed
 

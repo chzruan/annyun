@@ -65,6 +65,7 @@ from .contracts import (
     TabulatedGalaxyVelocityDispersions,
     TabulatedHaloPairMoments,
     _ValidatedHaloPairMoments,
+    require_provider_signature,
     validate_evaluated_dispersions,
     validate_evaluated_halo_moments,
 )

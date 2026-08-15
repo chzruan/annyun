@@ -24,6 +24,7 @@ from annyun import (
     CallableHaloPairMoments,
     GaussianVelocityBias,
     HaloModel,
+    NFWProfile,
     Profile,
     ZhengHOD,
 )
@@ -60,6 +61,13 @@ class _Case:
     higher_order: bool = False
     transform_size: int = 0
     mu_order: int = 8
+    profile: str = "gaussian"
+    exclusion_radius: float = 0.0
+
+    @property
+    def label(self) -> str:
+        suffix = "" if self.profile == "gaussian" else f" [{self.profile}]"
+        return self.geometry + suffix
 
 
 def _constant(value):
@@ -68,31 +76,46 @@ def _constant(value):
     )
 
 
+def _xi_hh_on(grid, n_mass, exclusion_radius):
+    """Halo correlation with an explicit exclusion wedge, or exactly zero."""
+    if exclusion_radius <= 0.0:
+        return np.zeros((n_mass, n_mass, grid.size))
+    radial = np.where(grid < exclusion_radius, -1.0, 0.3 * np.exp(-(grid / 8.0) ** 2))
+    bias = 1.0 + 0.05 * np.arange(n_mass)
+    cube = bias[:, None, None] * bias[None, :, None] * radial[None, None, :]
+    # Exclusion is exact, not scaled by bias.
+    return np.where(radial[None, None, :] == -1.0, -1.0, cube)
+
+
 def _build(case: _Case):
-    logM = np.linspace(11.5, 14.5, case.n_mass)
+    nfw = case.profile == "nfw"
+    logM = np.linspace(12.5, 14.5, case.n_mass) if nfw else np.linspace(11.5, 14.5, case.n_mass)
     # A high normalization keeps this synthetic timing model away from
     # finite-window one-halo ringing in otherwise negligible large-r tails.
-    dn_dlogM = np.exp(-0.8 * (logM - 11.5))
-    r = np.geomspace(2.0, 10.0, case.n_radius)
-    xi_hh = np.zeros((case.n_mass, case.n_mass, case.n_radius))
+    dn_dlogM = np.exp(-0.8 * (logM - logM[0]))
+    r = np.geomspace(3.0, 40.0, case.n_radius) if nfw else np.geomspace(2.0, 10.0, case.n_radius)
+    xi_hh = _xi_hh_on(r, case.n_mass, case.exclusion_radius)
+    profile = NFWProfile(c_model="duffy08", halo_def="200m") if nfw else _GaussianProfile()
     kwargs = {}
     if case.geometry in {"convolved_second_order", "convolved_fourth_order"}:
-        transform_r = np.geomspace(1.0e-3, 30.0, case.transform_size)
+        transform_r = np.geomspace(
+            1.0e-3, 60.0 if nfw else 30.0, case.transform_size
+        )
         kwargs = {
             "transform_r": transform_r,
-            "transform_xi_hh": np.zeros(
-                (case.n_mass, case.n_mass, transform_r.size)
+            "transform_xi_hh": _xi_hh_on(
+                transform_r, case.n_mass, case.exclusion_radius
             ),
             "two_halo_profile": "fourier",
         }
     model = HaloModel(
         cosmo=FlatLambdaCDM(H0=70.0, Om0=0.3),
-        z=0.0,
+        z=0.25 if nfw else 0.0,
         logM=logM,
         dn_dlogM=dn_dlogM,
         r=r,
         xi_hh=xi_hh,
-        profile=_GaussianProfile(),
+        profile=profile,
         **kwargs,
     )
     hod = ZhengHOD(12.0, 13.0, 1.0, 0.3)
@@ -169,15 +192,36 @@ def main():
             higher_order=True,
             transform_size=96,
         ),
+        # The Gaussian cases above are compact, smooth and free of exclusion,
+        # so they measure neither the NFW cusp, the exclusion wedge, nor the
+        # profile-normalization gate -- which is what actually gates entering
+        # the convolved modes. These do.
+        _Case(
+            "convolved_second_order",
+            6,
+            12,
+            transform_size=256,
+            profile="nfw",
+            exclusion_radius=2.0,
+        ),
+        _Case(
+            "convolved_fourth_order",
+            6,
+            12,
+            higher_order=True,
+            transform_size=256,
+            profile="nfw",
+            exclusion_radius=2.0,
+        ),
     )
-    print("geometry                 order   nM   nr    run    seconds   peak_MiB")
+    print("geometry                        order   nM   nr    run    seconds   peak_MiB")
     for case in cases:
         order = 4 if case.higher_order else 2
         for run, (seconds, peak_mib) in enumerate(
             _measure(case, repeats=args.repeat), start=1
         ):
             print(
-                f"{case.geometry:25s} {order:5d} {case.n_mass:4d} "
+                f"{case.label:31s} {order:5d} {case.n_mass:4d} "
                 f"{case.n_radius:4d} {run:6d} {seconds:10.4f} {peak_mib:10.2f}"
             )
 

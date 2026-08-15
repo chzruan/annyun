@@ -34,7 +34,11 @@ from .velocity_pdf import (
     nig_parameters_from_moments,
     nig_pdf,
 )
-from .streaming import GalaxyStreamingModel, StreamingCorrelationResult
+from .streaming import (
+    GalaxyStreamingModel,
+    StreamingCorrelationResult,
+    StreamingTruncationSensitivity,
+)
 from .binned import (
     BinnedClusteringResult,
     BinnedCoverage,
@@ -93,6 +97,7 @@ __all__ = [
     "nig_pdf",
     "GalaxyStreamingModel",
     "StreamingCorrelationResult",
+    "StreamingTruncationSensitivity",
     "BinnedClusteringResult",
     "BinnedCoverage",
     "BinnedErrorBudget",

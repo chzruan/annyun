@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from astropy.cosmology import FlatLambdaCDM
 from annyun.halo_model import HaloModel
+from annyun.hod import ZhengHOD
 from annyun.profiles import NFWProfile
 
 
@@ -357,4 +358,61 @@ def test_mass_resolution_sensitivity_needs_enough_nodes(small_inputs):
     with pytest.raises(ValueError, match="at least 5 mass nodes"):
         coarse.mass_resolution_sensitivity(
             ZhengHOD(logMcut=12.5, logM1=13.5, alpha=1.0, sigma=0.3)
+        )
+
+
+def test_transform_products_are_computed_lazily(small_inputs):
+    """The N_M**2 Hankel transforms dominate construction; HOD-only paths
+    never read them, so they should not be paid for up front."""
+    from annyun.hod import ZhengHOD
+
+    hm = HaloModel(profile=NFWProfile(), **small_inputs)
+    for name in ("P_hh_transform_k", "P_hh_k", "lambda_ss_r", "lambda_ss_transform_r"):
+        assert name not in hm.__dict__, f"{name} was computed eagerly"
+
+    hm.number_densities(ZhengHOD(logMcut=12.5, logM1=13.5, alpha=1.0, sigma=0.3))
+    assert "P_hh_k" not in hm.__dict__
+
+    first = hm.P_hh_k
+    assert "P_hh_k" in hm.__dict__
+    assert hm.P_hh_k is first  # cached, not recomputed
+    assert first.shape == (
+        small_inputs["logM"].size,
+        small_inputs["logM"].size,
+        hm.k.size,
+    )
+    # Input validation still happens at construction, not on first access.
+    bad = dict(small_inputs)
+    bad["dn_dlogM"] = np.zeros(3)
+    with pytest.raises(ValueError):
+        HaloModel(profile=NFWProfile(), **bad)
+
+
+def test_regrid_warns_when_the_requested_k_exceeds_the_paired_grid(small_inputs):
+    from annyun.ft import paired_k_from_r
+    from annyun.hod import ZhengHOD
+
+    paired = paired_k_from_r(small_inputs["r"])
+    wide = dict(small_inputs)
+    wide["k"] = np.geomspace(paired[0] * 0.1, paired[-1] * 10.0, 24)
+    hm = HaloModel(profile=NFWProfile(), **wide)
+    with pytest.warns(UserWarning, match="clamped to its edge values|not extrapolated"):
+        hm.galaxy_clustering(ZhengHOD(logMcut=12.5, logM1=13.5, alpha=1.0, sigma=0.3))
+
+
+def test_provider_with_the_wrong_signature_is_named(small_inputs):
+    """runtime_checkable Protocols only check that evaluate exists."""
+    from annyun.velocity import TabulatedHaloPairMoments
+
+    class WrongSignature:
+        def evaluate(self, radii, masses):  # not (r=, logM=)
+            raise AssertionError("should never be called")
+
+    hm = HaloModel(profile=NFWProfile(), **small_inputs)
+    with pytest.raises(TypeError, match="WrongSignature.evaluate cannot be called"):
+        hm.galaxy_velocity_moments(
+            ZhengHOD(logMcut=12.5, logM1=13.5, alpha=1.0, sigma=0.3),
+            WrongSignature(),
+            sigma_c_sq=np.zeros(small_inputs["logM"].size),
+            sigma_s_sq=np.ones(small_inputs["logM"].size),
         )

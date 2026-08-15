@@ -1,3 +1,4 @@
+import warnings
 import numpy as np
 import pytest
 from annyun.ft import xi2pk_along_axis, pk2xi_along_axis, paired_k_from_r
@@ -32,3 +33,27 @@ def test_xi2pk_works_on_3d_cube():
     for i in range(N_M):
         for j in range(N_M):
             np.testing.assert_allclose(Pk_cube[i, j], factor[i, j] * Pk00, rtol=1e-10)
+
+
+def test_clamping_outside_the_source_range_warns():
+    """bounds_error=False produces a flat tail, which should not be silent."""
+    from annyun.ft import interp_along_last_logx
+
+    x_old = np.geomspace(1.0, 10.0, 16)
+    values = np.linspace(1.0, 2.0, 16)[None, :]
+
+    inside = np.geomspace(1.5, 9.0, 8)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        interp_along_last_logx(x_old, values, inside, bounds_error=False)
+
+    outside = np.geomspace(0.1, 100.0, 8)
+    with pytest.warns(UserWarning, match="clamped to its edge values"):
+        clamped = interp_along_last_logx(
+            x_old, values, outside, bounds_error=False, name="test field"
+        )
+    assert clamped[0, 0] == values[0, 0]
+    assert clamped[0, -1] == values[0, -1]
+
+    with pytest.raises(ValueError, match="falls outside"):
+        interp_along_last_logx(x_old, values, outside)

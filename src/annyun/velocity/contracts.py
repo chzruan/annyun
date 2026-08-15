@@ -8,6 +8,7 @@ not interpolate or extrapolate.
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 from typing import Callable, Protocol, runtime_checkable
 
@@ -62,6 +63,34 @@ class _ValidatedHaloPairMoments(HaloPairMoments):
     the second pass short-circuit while leaving direct callers of the
     integrators fully checked.
     """
+
+
+def require_provider_signature(provider, name: str, parameters: tuple[str, ...]) -> None:
+    """Check that ``provider.evaluate`` can actually be called as we call it.
+
+    ``runtime_checkable`` Protocols only test that an attribute of the right
+    name exists, so a provider whose ``evaluate`` takes the wrong keywords
+    passes ``isinstance`` and then fails several frames deeper with an
+    unrelated message. Binding the signature here -- without calling it, so a
+    genuine ``TypeError`` from inside a correct provider is not swallowed --
+    turns that into an error that names the offender.
+    """
+    evaluate = getattr(provider, "evaluate", None)
+    if not callable(evaluate):
+        raise TypeError(f"{name} must implement evaluate(...)")
+    try:
+        inspect.signature(evaluate).bind(**{parameter: None for parameter in parameters})
+    except TypeError as error:
+        raise TypeError(
+            f"{name}: {type(provider).__name__}.evaluate cannot be called with "
+            f"{list(parameters)} ({error}). A runtime_checkable Protocol only "
+            "checks that the method exists, so the wrong signature gets this "
+            "far."
+        ) from error
+    except (ValueError, AttributeError):
+        # Builtins and some C extensions expose no introspectable signature;
+        # accept them rather than rejecting a provider that may be fine.
+        return
 
 
 @runtime_checkable
