@@ -1,8 +1,14 @@
 # Review follow-ups
 
-Open items from the independent review of `annyun` at `d6cf956`. Twenty-two of
-the twenty-four findings are now fixed; see `CHANGELOG.md` for what changed and
-why.
+Open items from the independent review of `annyun` at `d6cf956`. Of its 28
+findings, 23 are fixed and 3 are documented rather than fixed — those need new
+measurements or a scope decision, not an edit. See `CHANGELOG.md` for what
+changed and why.
+
+(An earlier version of this file said "twenty-two of the twenty-four". The
+review has 28 findings; 24 was the length of its triage table, which omitted
+four that were written up only in their own sections. The number left open was
+correspondingly understated.)
 
 **Two remain, and both need a decision before any code is written.** They are
 user-visible behaviour changes, not defects with an obvious repair, so the
