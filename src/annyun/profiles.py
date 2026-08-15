@@ -74,9 +74,14 @@ class NFWProfile(Profile):
         r = np.asarray(r)[None, :]
 
         x = r / r_s
-        mask = (r > 0) & (r <= R_h)
+        mask = np.broadcast_to((r > 0) & (r <= R_h), (r_s * x).shape)
         denom = 4.0 * np.pi * r_s ** 3 * mu_c * x * (1.0 + x) ** 2
-        return np.where(mask, 1.0 / denom, 0.0)
+        # Evaluate the reciprocal only inside the support: r = 0 makes denom
+        # vanish, and computing 1/0 first and masking afterwards is a division
+        # by zero whose result is discarded.
+        values = np.zeros(denom.shape, dtype=float)
+        np.divide(1.0, denom, out=values, where=mask)
+        return values
 
     def u_k(self, k, logM, z, cosmo):
         c, R = self.c_and_R(logM, z, cosmo)
