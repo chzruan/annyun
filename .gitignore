@@ -164,3 +164,19 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 results/
+
+# Slurm job stdout/stderr
+slurm_logs/
+
+# LaTeX build products (*.log and *.pdf are already ignored above)
+paper/**/*.aux
+paper/**/*.blg
+paper/**/*.fdb_latexmk
+paper/**/*.fls
+paper/**/*.out
+paper/**/*.synctex.gz
+paper/**/*.toc
+
+# Local session scratch notes
+/res.md
+/resume.md
