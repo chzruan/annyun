@@ -35,6 +35,26 @@ from .velocity_pdf import (
     nig_pdf,
 )
 from .streaming import GalaxyStreamingModel, StreamingCorrelationResult
+from .binned import (
+    BinnedClusteringResult,
+    BinnedCoverage,
+    BinnedErrorBudget,
+    BinnedHODWeights,
+    BinnedHaloInputs,
+    BinnedHaloModel,
+    BinnedHaloPairTables,
+    CellStatus,
+    CoarseningSensitivity,
+    CumulativeMassFunction,
+    LiuluGalaxyIngredients,
+    MassBinning,
+    PerBinVelocityDispersions,
+    TabulatedCumulativeMassFunction,
+)
+from .haloemu_bundle import (
+    HaloemuCumulativeMassFunction,
+    build_binned_inputs_from_haloemu,
+)
 from .populate import populate_hod
 from ._consistency import annyun_ingredients_from_halocat
 from . import cosmology, concentration, kernels, ft, grids
@@ -72,6 +92,22 @@ __all__ = [
     "nig_pdf",
     "GalaxyStreamingModel",
     "StreamingCorrelationResult",
+    "BinnedClusteringResult",
+    "BinnedCoverage",
+    "BinnedErrorBudget",
+    "BinnedHODWeights",
+    "BinnedHaloInputs",
+    "BinnedHaloModel",
+    "BinnedHaloPairTables",
+    "CellStatus",
+    "CoarseningSensitivity",
+    "CumulativeMassFunction",
+    "LiuluGalaxyIngredients",
+    "MassBinning",
+    "PerBinVelocityDispersions",
+    "TabulatedCumulativeMassFunction",
+    "HaloemuCumulativeMassFunction",
+    "build_binned_inputs_from_haloemu",
     "populate_hod",
     "annyun_ingredients_from_halocat",
     "cosmology",
