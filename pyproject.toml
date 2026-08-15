@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "annyun"
 version = "0.2.0"
-description = "Halo model + HOD for real-space galaxy clustering."
+description = "Halo-model galaxy clustering, pairwise velocity moments, and NIG streaming."
 requires-python = ">=3.10"
 dependencies = [
     "numpy",

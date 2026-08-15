@@ -32,6 +32,46 @@ def _move_axis_back(a, perm):
     return np.transpose(a, inv)
 
 
+def interp_along_last_logx(x_old, values, x_new, *, bounds_error=True):
+    """Linearly interpolate signed values along the last axis in ``log(x)``.
+
+    This is intended for regridding Hankel-transform products between two
+    positive logarithmic grids. It interpolates the value itself, not
+    ``log(value)``, so signed correlation functions and power spectra are
+    handled correctly.
+    """
+    x_old = np.asarray(x_old, dtype=float)
+    x_new = np.asarray(x_new, dtype=float)
+    values = np.asarray(values, dtype=float)
+    if x_old.ndim != 1 or x_new.ndim != 1:
+        raise ValueError("x_old and x_new must be 1D arrays")
+    if values.shape[-1] != x_old.size:
+        raise ValueError(
+            f"values last axis has size {values.shape[-1]}; expected {x_old.size}"
+        )
+    if np.any(x_old <= 0.0) or np.any(x_new <= 0.0):
+        raise ValueError("x grids must be strictly positive")
+    if np.any(np.diff(x_old) <= 0.0):
+        raise ValueError("x_old must be strictly increasing")
+    eps = 1e-12 * (np.log(x_old[-1]) - np.log(x_old[0]))
+    out_of_bounds = (
+        np.log(x_new[0]) < np.log(x_old[0]) - eps
+        or np.log(x_new[-1]) > np.log(x_old[-1]) + eps
+    )
+    if bounds_error and out_of_bounds:
+        raise ValueError(
+            f"x_new range [{x_new[0]:.6g}, {x_new[-1]:.6g}] falls outside "
+            f"x_old range [{x_old[0]:.6g}, {x_old[-1]:.6g}]"
+        )
+    flat = values.reshape(-1, x_old.size)
+    out = np.empty((flat.shape[0], x_new.size), dtype=float)
+    log_old = np.log(x_old)
+    log_new = np.log(x_new)
+    for i in range(flat.shape[0]):
+        out[i] = np.interp(log_new, log_old, flat[i])
+    return out.reshape(values.shape[:-1] + (x_new.size,))
+
+
 def xi2pk_along_axis(r, xi, axis=-1):
     """xi(r, ...) -> (k, P(k, ...)) along `axis`.
 

@@ -9,8 +9,17 @@ class HOD(ABC):
     """Mean halo-occupation moments as functions of logM.
 
     Subclasses MUST implement `N_c(logM)` and `N_s(logM)`. Defaults for the
-    factorial moments assume ≤1 central per halo (so ⟨N_c N_s⟩ = ⟨N_s⟩) and
-    Poisson satellites (so ⟨N_s(N_s−1)⟩ = ⟨N_s⟩²). Override if needed.
+    factorial moments assume at most one central per halo, satellites with
+    unconditional mean `N_s`, and the moment convention
+
+        E[N_c N_s] = E[N_s]
+        E[N_s (N_s - 1)] = E[N_s]^2
+
+    The second equality is the Poisson factorial-moment assumption; the first
+    is the default central/satellite conditioning rather than a generic
+    factorization into `N_c * N_s`. Override either method if the HOD
+    stochasticity uses different moments. Galaxy clustering and velocity
+    moments call these methods directly.
     """
 
     @abstractmethod
@@ -33,6 +42,15 @@ class ZhengHOD(HOD):
         self.alpha = float(alpha)
         self.sigma = float(sigma)
         self.kappa = float(kappa)
+        vals = [self.logMcut, self.logM1, self.alpha, self.sigma, self.kappa]
+        if not np.all(np.isfinite(vals)):
+            raise ValueError("ZhengHOD parameters must be finite")
+        if self.sigma <= 0.0:
+            raise ValueError("sigma must be positive")
+        if self.alpha < 0.0:
+            raise ValueError("alpha must be non-negative")
+        if self.kappa < 0.0:
+            raise ValueError("kappa must be non-negative")
 
     def N_c(self, logM):
         logM = np.asarray(logM, dtype=float)
@@ -45,4 +63,6 @@ class ZhengHOD(HOD):
         M_1 = 10.0 ** self.logM1
         diff = M - self.kappa * M_cut
         base = np.where(diff > 0, diff / M_1, 0.0)
-        return self.N_c(logM) * base ** self.alpha
+        sat_power = np.zeros_like(base)
+        np.power(base, self.alpha, out=sat_power, where=diff > 0)
+        return self.N_c(logM) * sat_power

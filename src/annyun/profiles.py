@@ -18,8 +18,11 @@ class Profile(ABC):
     """Normalized halo density profile interface (number density per halo).
 
     Implementations expose `u_r(r, logM, z, cosmo)` returning shape (N_M, N_r),
-    and `u_k(k, logM, z, cosmo)` returning shape (N_M, N_k). Both are
-    dimensionless (in h-unit volumes).
+    and `u_k(k, logM, z, cosmo)` returning shape (N_M, N_k). ``u_r`` has
+    inverse-volume units and must obey ``integral d^3r u_r = 1``; ``u_k`` is
+    dimensionless with the matching zero-mode normalization ``u_k(0) = 1``.
+    With the package's default distance unit these are ``(h/Mpc)^3`` and
+    dimensionless, respectively.
 
     Note: the methods take (z, cosmo) rather than pre-computed (c, R_h) arrays.
     Subclasses are responsible for calling `self.c_and_R(logM, z, cosmo)`

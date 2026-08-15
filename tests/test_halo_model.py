@@ -42,6 +42,16 @@ def test_halo_model_rejects_bad_xi_hh_shape(small_inputs):
         HaloModel(profile=profile, **bad)
 
 
+def test_halo_model_rejects_nonfinite_xi_hh(small_inputs):
+    bad = small_inputs.copy()
+    xi_hh = small_inputs["xi_hh"].copy()
+    xi_hh[0, 0, 0] = np.nan
+    bad["xi_hh"] = xi_hh
+    profile = NFWProfile(c_model="duffy08", halo_def="200m")
+    with pytest.raises(ValueError, match="finite"):
+        HaloModel(profile=profile, **bad)
+
+
 def test_halo_model_rejects_bad_dn_shape(small_inputs):
     bad = small_inputs.copy()
     bad["dn_dlogM"] = np.zeros(5)
@@ -69,7 +79,26 @@ def test_halo_model_accepts_custom_k_of_different_size(small_inputs):
     assert hm.u_s_k.shape[-1] == 32
 
 
+def test_halo_model_accepts_internal_transform_grid(small_inputs):
+    inputs = small_inputs.copy()
+    logM = inputs["logM"]
+    transform_r = np.logspace(-1.5, 1.5, 128)
+    b = 1.0 + 0.1 * np.arange(len(logM))
+    a = (transform_r / 5.0) ** -1.5 * np.exp(-transform_r / 30.0)
+    inputs["transform_r"] = transform_r
+    inputs["transform_xi_hh"] = (
+        b[:, None, None] * b[None, :, None] * a[None, None, :]
+    )
+    profile = NFWProfile(c_model="duffy08", halo_def="200m")
+    hm = HaloModel(profile=profile, **inputs)
+    assert hm.transform_r.shape == transform_r.shape
+    assert hm.P_hh_transform_k.shape[-1] == transform_r.size
+    assert hm.P_hh_k.shape[-1] == hm.k.size
+    assert hm.lambda_ss_r.shape == (logM.size, inputs["r"].size)
+
+
 from annyun.hod import ZhengHOD
+from annyun.kernels import xi_2h_cross
 from annyun.result import ClusteringResult
 
 
@@ -87,6 +116,40 @@ def test_number_densities_positive(hm_and_hod):
     assert n_c > 0
     assert n_s > 0
     assert n_g == pytest.approx(n_c + n_s, rel=1e-12)
+
+
+def test_halo_model_rejects_bad_hod_shape(hm_and_hod):
+    hm, _ = hm_and_hod
+
+    class BadHOD:
+        def N_c(self, lm):
+            return np.ones(lm.size + 1)
+        def N_s(self, lm):
+            return np.zeros_like(lm)
+        def NcNs(self, lm):
+            return np.zeros_like(lm)
+        def NsNs_minus_1(self, lm):
+            return np.zeros_like(lm)
+
+    with pytest.raises(ValueError, match="shape"):
+        hm.number_densities(BadHOD())
+
+
+def test_halo_model_rejects_invalid_hod_values(hm_and_hod):
+    hm, _ = hm_and_hod
+
+    class BadHOD:
+        def N_c(self, lm):
+            return np.full_like(lm, 1.2)
+        def N_s(self, lm):
+            return np.zeros_like(lm)
+        def NcNs(self, lm):
+            return np.zeros_like(lm)
+        def NsNs_minus_1(self, lm):
+            return np.zeros_like(lm)
+
+    with pytest.raises(ValueError, match="N_c"):
+        hm.galaxy_clustering(BadHOD())
 
 
 def test_galaxy_clustering_returns_result(hm_and_hod):
@@ -118,6 +181,23 @@ def test_galaxy_clustering_sum_of_components(hm_and_hod):
         + f_s ** 2 * (res.P_1h_ss + res.P_2h_ss)
     )
     np.testing.assert_allclose(res.P_gg, rebuilt_P, rtol=1e-12, atol=1e-300)
+
+
+def test_point_two_halo_profile_uses_direct_xihh(hm_and_hod):
+    hm, hod = hm_and_hod
+    res = hm.galaxy_clustering(hod)
+    N_c = hod.N_c(hm.logM)
+    N_s = hod.N_s(hm.logM)
+    expected_cs = xi_2h_cross(
+        hm.logM, hm.dn_dlogM, N_c, N_s, hm.xi_hh,
+        n_1=res.n_c, n_2=res.n_s,
+    )
+    expected_ss = xi_2h_cross(
+        hm.logM, hm.dn_dlogM, N_s, N_s, hm.xi_hh,
+        n_1=res.n_s, n_2=res.n_s,
+    )
+    np.testing.assert_allclose(res.xi_2h_cs, expected_cs, rtol=1e-12)
+    np.testing.assert_allclose(res.xi_2h_ss, expected_ss, rtol=1e-12)
 
 
 def test_galaxy_clustering_all_centrals_limit(small_inputs):

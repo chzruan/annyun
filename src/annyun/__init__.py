@@ -1,4 +1,4 @@
-"""annyun: halo model + HOD for real-space galaxy clustering."""
+"""annyun: halo-model galaxy clustering, velocity moments, and streaming."""
 
 __version__ = "0.2.0"
 
@@ -6,7 +6,37 @@ from .halo_model import HaloModel
 from .hod import HOD, ZhengHOD
 from .profiles import Profile, NFWProfile
 from .result import ClusteringResult
+from .velocity_moments import (
+    CallableGalaxyVelocityDispersions,
+    CallableHaloPairMoments,
+    CentralVelocityMoments,
+    GaussianVelocityBias,
+    GalaxyVelocityDispersionProvider,
+    GalaxyVelocityDispersions,
+    GalaxyVelocityMomentsResult,
+    HaloPairMomentProvider,
+    HaloPairMoments,
+    LOSVelocityMoments,
+    OrderedPairVelocityMoments,
+    PairwiseVelocityMoments,
+    RawVelocityMoments,
+    TabulatedGalaxyVelocityDispersions,
+    TabulatedHaloPairMoments,
+    combine_moment_densities,
+    central_to_raw_moments,
+    project_los_moments,
+    raw_to_central_moments,
+)
+from .velocity_pdf import (
+    NIGParameters,
+    gaussian_pdf,
+    nig_parameters_from_los,
+    nig_parameters_from_moments,
+    nig_pdf,
+)
+from .streaming import GalaxyStreamingModel, StreamingCorrelationResult
 from .populate import populate_hod
+from ._consistency import annyun_ingredients_from_halocat
 from . import cosmology, concentration, kernels, ft, grids
 
 __all__ = [
@@ -16,7 +46,34 @@ __all__ = [
     "Profile",
     "NFWProfile",
     "ClusteringResult",
+    "CallableGalaxyVelocityDispersions",
+    "CallableHaloPairMoments",
+    "CentralVelocityMoments",
+    "GaussianVelocityBias",
+    "GalaxyVelocityDispersionProvider",
+    "GalaxyVelocityDispersions",
+    "GalaxyVelocityMomentsResult",
+    "HaloPairMomentProvider",
+    "HaloPairMoments",
+    "LOSVelocityMoments",
+    "OrderedPairVelocityMoments",
+    "PairwiseVelocityMoments",
+    "RawVelocityMoments",
+    "TabulatedGalaxyVelocityDispersions",
+    "TabulatedHaloPairMoments",
+    "combine_moment_densities",
+    "central_to_raw_moments",
+    "project_los_moments",
+    "raw_to_central_moments",
+    "NIGParameters",
+    "gaussian_pdf",
+    "nig_parameters_from_los",
+    "nig_parameters_from_moments",
+    "nig_pdf",
+    "GalaxyStreamingModel",
+    "StreamingCorrelationResult",
     "populate_hod",
+    "annyun_ingredients_from_halocat",
     "cosmology",
     "concentration",
     "kernels",
