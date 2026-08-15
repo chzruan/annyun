@@ -2,8 +2,8 @@
 
 Open items from the independent review of `annyun` at `d6cf956`. Of its 28
 findings, 23 are fixed and 3 are documented rather than fixed — those need new
-measurements or a scope decision, not an edit. See `CHANGELOG.md` for what
-changed and why.
+measurements or a scope decision, not an edit. `independent_review.md` is the
+complete findings record; `CHANGELOG.md` records what changed in the code.
 
 (An earlier version of this file said "twenty-two of the twenty-four". The
 review has 28 findings; 24 was the length of its triage table, which omitted

@@ -50,9 +50,10 @@ binned multipoles---then freeze and circulate the v0.2 release candidate.
 - [x] Act on the independent review: validation-gate fixes, the offset-kernel
   and `lambda_ss` quadrature corrections, NIG conditioning, the shared residual
   algebra, the `annyun.velocity` split, and the coverage/diagnostic API.
-- [ ] Work through `docs/review_followups.md`: the eight findings left open,
-  two of which (the cosmology E(z) assumption and the `_safe_inv` convention)
-  need a decision before any code is written.
+- [ ] Work through `docs/review_followups.md`: the two findings left open, both
+  of which (the cosmology E(z) assumption and the `_safe_inv` convention) need
+  a decision before any code is written. `docs/independent_review.md` is the
+  full findings record behind it.
 - [ ] Run the complete fast and slow test suites, benchmarks, formatting/type
   checks, examples, and manuscript build. `pytest` reports 247/248 passing and
   the manuscript builds; `test_bundle_structure_coverage_and_provenance`
