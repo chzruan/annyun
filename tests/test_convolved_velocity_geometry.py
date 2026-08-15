@@ -793,3 +793,153 @@ def test_exact_pair_density_matches_profile_convolved_clustering_each_channel():
                 rtol=8e-3,
                 atol=2e-5,
             )
+
+
+# --------------------------------------------------------------------- #
+# compact-support closure: the normalization gate must be convergent
+# --------------------------------------------------------------------- #
+
+def test_compact_support_normalization_converges_with_resolution():
+    """The resolved volume integral must improve under refinement.
+
+    Truncating the trapezoid at the last node below the support edge leaves an
+    O(h) error whose size depends on where the nodes happen to fall, so
+    refining the grid did not reliably reduce it. A uniform sphere is the
+    hardest case: its volume integrand jumps from 3/R to zero at y = R.
+    """
+    from annyun.profile_geometry import close_compact_support
+
+    radius = 0.37
+
+    def resolved(n):
+        y = np.geomspace(1.0e-3, 4.0, n)
+        u = np.where(y <= radius, 3.0 / (4.0 * np.pi * radius**3), 0.0)
+        nodes, kernel = close_compact_support(y, u, radius)
+        return float(np.trapezoid(4.0 * np.pi * nodes**2 * kernel, nodes))
+
+    errors = [abs(resolved(n) - 1.0) for n in (128, 256, 512, 1024)]
+    assert errors[0] < 1.0e-3, errors
+    assert all(b <= a for a, b in zip(errors, errors[1:])), errors
+    # Second-order behaviour: edge truncation alone would gain a factor ~1.3.
+    assert errors[0] / errors[-1] > 20.0, errors
+
+
+def test_compact_support_rejects_a_support_beyond_the_grid():
+    from annyun.profile_geometry import close_compact_support
+
+    y = np.geomspace(0.01, 1.0, 32)
+    with pytest.raises(ValueError, match="beyond the offset grid maximum"):
+        close_compact_support(y, np.ones_like(y), 2.0)
+
+
+def test_nfw_offset_kernels_resolve_at_moderate_resolution():
+    """The real configuration that used to fail the normalization gate."""
+    from annyun.ft import paired_k_from_r
+    from annyun.profile_geometry import _IsotropicSatelliteOffsetKernels
+    from annyun.profiles import NFWProfile
+
+    cosmo = FlatLambdaCDM(H0=70.0, Om0=0.3)
+    logM = np.linspace(12.5, 14.5, 6)
+    y = np.geomspace(1.0e-3, 60.0, 256)
+    k = paired_k_from_r(y)
+    profile = NFWProfile(c_model="duffy08", halo_def="200m")
+    _, halo_radius = profile.c_and_R(logM, 0.25, cosmo)
+
+    kernels = _IsotropicSatelliteOffsetKernels(
+        y=y,
+        k=k,
+        u_s_y=profile.u_r(y, logM, 0.25, cosmo),
+        u_s_k=profile.u_k(k, logM, 0.25, cosmo),
+        halo_radius=halo_radius,
+    )
+    for mass1 in range(logM.size):
+        for mass2 in range(mass1, logM.size):
+            assert kernels.radial_kernel("ss", mass1, mass2) is not None
+
+
+def _nfw_offset_kernels(n_y=512):
+    from annyun.ft import paired_k_from_r
+    from annyun.profile_geometry import _IsotropicSatelliteOffsetKernels
+    from annyun.profiles import NFWProfile
+
+    cosmo = FlatLambdaCDM(H0=70.0, Om0=0.3)
+    logM = np.linspace(12.5, 14.0, 4)
+    y = np.geomspace(1.0e-3, 60.0, n_y)
+    k = paired_k_from_r(y)
+    profile = NFWProfile(c_model="duffy08", halo_def="200m")
+    _, halo_radius = profile.c_and_R(logM, 0.25, cosmo)
+    kernels = _IsotropicSatelliteOffsetKernels(
+        y=y,
+        k=k,
+        u_s_y=profile.u_r(y, logM, 0.25, cosmo),
+        u_s_k=profile.u_k(k, logM, 0.25, cosmo),
+        halo_radius=halo_radius,
+    )
+    return kernels, y, halo_radius
+
+
+def test_offset_kernels_are_renormalized_not_only_validated():
+    """A kernel resolving to 0.996 must not carry that 0.4% into every moment."""
+    from annyun.profile_geometry import close_compact_support
+
+    kernels, y, halo_radius = _nfw_offset_kernels()
+
+    def resolved(values, maximum_y):
+        nodes, kernel = close_compact_support(y, values, maximum_y)
+        return float(np.trapezoid(4.0 * np.pi * nodes**2 * kernel, nodes))
+
+    for mass in range(halo_radius.size):
+        used = kernels.radial_kernel("cs", 0, mass)
+        assert resolved(used, halo_radius[mass]) == pytest.approx(1.0, abs=1e-13)
+
+    cross = kernels.radial_kernel("ss", 0, 3)
+    assert resolved(cross, halo_radius[0] + halo_radius[3]) == pytest.approx(
+        1.0, abs=1e-13
+    )
+    # The correction actually did something, and is reported.
+    assert kernels.maximum_normalization_correction > 0.0
+
+
+def test_offset_kernel_normalization_correction_is_reported_on_the_result():
+    model = _make_model(
+        _GaussianProfile(0.15),
+        xi_function=lambda radius: 0.05 * np.exp(-(radius / 4.0) ** 2),
+    )
+    hod = _ArrayHOD(np.ones(3), np.full(3, 0.6))
+    result = _calculate(model, hod, _constant_moments(), "convolved_second_order")
+    assert "offset_kernel_normalization_correction" in result.assumptions
+    assert result.assumptions["offset_kernel_normalization_correction"] >= 0.0
+
+    host = _calculate(model, hod, _constant_moments(), "host_center")
+    assert "offset_kernel_normalization_correction" not in host.assumptions
+
+
+def test_host_centre_with_fourier_profiles_warns_below_a_halo_radius():
+    """That combination smears the pair weight but not the halo moments.
+
+    Below a halo radius the difference is not a small correction: exclusion
+    makes 1 + xi_hh vanish while the smeared weight does not, so the moments
+    are read from inside the exclusion zone.
+    """
+    model = _make_model(
+        _GaussianProfile(0.15),
+        r=np.geomspace(0.5, 10.0, 6),
+        xi_function=lambda radius: 0.05 * np.exp(-(radius / 4.0) ** 2),
+    )
+    hod = _ArrayHOD(np.ones(3), np.full(3, 0.6))
+    assert model.two_halo_profile == "fourier"
+    assert float(model.r[0]) < float(np.max(model.R_h_arr))
+
+    with pytest.warns(UserWarning, match="mixes two conventions|two conventions"):
+        result = _calculate(model, hod, _constant_moments(), "host_center")
+    assert result.assumptions["mixed_profile_convention"] is True
+
+    # The convolved modes handle the offsets properly and must stay quiet.
+    import warnings as _warnings
+
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("error", UserWarning)
+        convolved = _calculate(
+            model, hod, _constant_moments(), "convolved_second_order"
+        )
+    assert convolved.assumptions["mixed_profile_convention"] is False

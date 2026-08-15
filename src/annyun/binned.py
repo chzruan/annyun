@@ -9,7 +9,7 @@ Bin averages are never silently assigned to bin centres; the point-grid
 :class:`annyun.HaloModel` remains available as a separate diagnostic path and
 is not constructed from binned inputs anywhere in this module.
 
-Conventions (identical to :mod:`annyun.velocity_moments` and Haloemu/PairVel)
+Conventions (identical to :mod:`annyun.velocity` and Haloemu/PairVel)
 ----------------------------------------------------------------------------
 - Masses are ``log10(M / (Msun/h))``.  The mass *definition* (for Haloemu:
   MG-GLAM ``Mtot``, not a spherical-overdensity mass) is declared explicitly
@@ -70,7 +70,8 @@ from typing import Literal, Mapping, Protocol, runtime_checkable
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from .velocity_moments import (
+from .hod import HOD
+from .velocity import (
     GalaxyVelocityDispersions,
     GalaxyVelocityMomentsResult,
     OrderedPairVelocityMoments,
@@ -78,6 +79,8 @@ from .velocity_moments import (
     _zero_moments,
     central_to_raw_moments,
     combine_one_two_halo_channels,
+    dress_with_isotropic_residual,
+    isotropic_gaussian_pair_densities,
     moments_from_densities,
     raw_to_central_moments,
     validate_variance,
@@ -131,7 +134,7 @@ class MassBinning:
 
     def __post_init__(self) -> None:
         edges = _as_1d("edges", self.edges, minimum_size=2)
-        if np.any(~np.isfinite(edges)) or np.any(np.diff(edges) <= 0.0):
+        if not np.all(np.isfinite(edges)) or np.any(np.diff(edges) <= 0.0):
             raise ValueError("mass-bin edges must be finite and strictly increasing")
         if not str(self.mass_convention).strip():
             raise ValueError("mass_convention must be a non-empty explicit label")
@@ -174,9 +177,9 @@ class TabulatedCumulativeMassFunction:
         n_g = _as_1d("n_greater", self.n_greater)
         if n_g.shape != logM.shape:
             raise ValueError("n_greater must match the logM sample grid")
-        if np.any(~np.isfinite(logM)) or np.any(np.diff(logM) <= 0.0):
+        if not np.all(np.isfinite(logM)) or np.any(np.diff(logM) <= 0.0):
             raise ValueError("logM samples must be finite and strictly increasing")
-        if np.any(~np.isfinite(n_g)) or np.any(n_g <= 0.0):
+        if not np.all(np.isfinite(n_g)) or np.any(n_g <= 0.0):
             raise ValueError("n_greater samples must be finite and positive")
         if np.any(np.diff(n_g) > 0.0):
             raise ValueError("n_greater must be non-increasing in logM")
@@ -257,7 +260,7 @@ class BinnedHaloPairTables:
 
     def __post_init__(self) -> None:
         r = _as_1d("r", self.r)
-        if np.any(~np.isfinite(r)) or np.any(r <= 0.0) or np.any(np.diff(r) <= 0.0):
+        if not np.all(np.isfinite(r)) or np.any(r <= 0.0) or np.any(np.diff(r) <= 0.0):
             raise ValueError("r must be finite, positive, and strictly increasing")
         object.__setattr__(self, "r", r)
         status = np.asarray(self.status)
@@ -288,7 +291,7 @@ class BinnedHaloPairTables:
             array = np.asarray(values, dtype=float)
             if array.shape != shape:
                 raise ValueError(f"{name} must have shape {shape}, got {array.shape}")
-            if np.any(~np.isfinite(array[is_valid])):
+            if not np.all(np.isfinite(array[is_valid])):
                 raise ValueError(
                     f"{name} contains non-finite values inside VALID cells; "
                     "NaN is only representable where status != VALID"
@@ -298,7 +301,7 @@ class BinnedHaloPairTables:
 
         xi_excluded = np.asarray(self.xi_hh, dtype=float)[is_excluded]
         if xi_excluded.size:
-            if np.any(~np.isfinite(xi_excluded)):
+            if not np.all(np.isfinite(xi_excluded)):
                 raise ValueError(
                     "EXCLUDED cells must declare finite xi_hh with 1 + xi_hh == 0"
                 )
@@ -326,6 +329,12 @@ class BinnedHaloPairTables:
     def _check_symmetry(self, name: str, array: FloatArray, mask: NDArray[np.bool_]) -> None:
         transposed = array.transpose(1, 0, 2)
         both = mask & mask.transpose(1, 0, 2)
+        # NaN is legal outside VALID cells -- an EXCLUDED cell need not carry
+        # moments at all -- but it must not disable the comparison everywhere
+        # else: np.max over a selection containing NaN returns NaN, and
+        # NaN > tolerance is False, which silently accepts an asymmetric table.
+        # Drop only the non-finite cells and still check every finite one.
+        both &= np.isfinite(array) & np.isfinite(transposed)
         if not np.any(both):
             return
         difference = float(np.max(np.abs(array[both] - transposed[both]), initial=0.0))
@@ -369,7 +378,7 @@ class BinnedHaloInputs:
         n_bin = _as_1d("n_bin", self.n_bin)
         if n_bin.size != self.binning.n_bins:
             raise ValueError("n_bin must have one entry per mass bin")
-        if np.any(~np.isfinite(n_bin)) or np.any(n_bin <= 0.0):
+        if not np.all(np.isfinite(n_bin)) or np.any(n_bin <= 0.0):
             raise ValueError("n_bin must be finite and positive")
         object.__setattr__(self, "n_bin", n_bin)
         if self.tables.n_bins != self.binning.n_bins:
@@ -383,8 +392,14 @@ class BinnedHaloInputs:
             edges = self.binning.edges
             n_edges = np.asarray(self.cumulative_n.n_greater_than(edges), dtype=float)
             implied = n_edges[:-1] - n_edges[1:]
-            with np.errstate(divide="ignore", invalid="ignore"):
-                relative = np.abs(implied - n_bin) / np.abs(n_bin)
+            # Same trap as the symmetry gate: a NaN here would make `worst` NaN
+            # and `worst > rtol` False, silently skipping the check.
+            if not np.all(np.isfinite(implied)):
+                raise ValueError(
+                    "cumulative_n returned non-finite values on the mass-bin "
+                    "edges, so it cannot be checked against n_bin"
+                )
+            relative = np.abs(implied - n_bin) / np.abs(n_bin)
             worst = float(np.max(relative, initial=0.0))
             if worst > float(self.n_bin_consistency_rtol):
                 raise ValueError(
@@ -411,7 +426,7 @@ class PerBinVelocityDispersions:
     def __post_init__(self) -> None:
         for name in ("sigma_c_sq", "sigma_s_sq"):
             values = _as_1d(name, getattr(self, name))
-            if np.any(~np.isfinite(values)) or np.any(values < 0.0):
+            if not np.all(np.isfinite(values)) or np.any(values < 0.0):
                 raise ValueError(f"{name} must be finite and non-negative")
             object.__setattr__(self, name, values)
 
@@ -692,7 +707,7 @@ class BinnedHaloModel:
             upper = np.asarray(cumulative.n_greater_than(self._nodes + step))
             lower = np.asarray(cumulative.n_greater_than(self._nodes - step))
             values = (lower - upper) / (2.0 * step)
-        if np.any(~np.isfinite(values)) or np.any(values < 0.0):
+        if not np.all(np.isfinite(values)) or np.any(values < 0.0):
             raise ValueError("cumulative_n implies a non-finite or negative dn/dlog10M")
         return values
 
@@ -704,10 +719,14 @@ class BinnedHaloModel:
         B = self.inputs.binning.n_bins
         W_c_nodes = np.asarray(self.hod.N_c(self._nodes), dtype=float)
         W_s_nodes = np.asarray(self.hod.N_s(self._nodes), dtype=float)
-        if np.any(~np.isfinite(W_c_nodes)) or np.any(~np.isfinite(W_s_nodes)):
+        if not np.all(np.isfinite(W_c_nodes)) or not np.all(np.isfinite(W_s_nodes)):
             raise ValueError("HOD occupations must be finite on the mass support")
         if np.any(W_c_nodes < 0.0) or np.any(W_s_nodes < 0.0):
             raise ValueError("HOD occupations must be non-negative")
+        if isinstance(self.hod, HOD) and self.hod.uses_default_pair_moments():
+            self.hod.check_realizable(
+                self._nodes, N_c=W_c_nodes, N_s=W_s_nodes
+            )
         W_c = np.empty(B)
         W_s = np.empty(B)
         c_range = np.empty((B, 2))
@@ -897,50 +916,30 @@ class BinnedHaloModel:
     def _dressed_raw_fields(self, name: str) -> dict[str, FloatArray]:
         """Residual-dressed raw galaxy moments per cell (host-centre algebra).
 
-        Mirrors ``_HostCenterRawMomentField`` exactly, with the per-bin
-        residual ``sigma_X^2[b1] + sigma_Y^2[b2]``.  Values on
-        non-contributing cells are set to zero after the fact; they multiply
-        an exactly zero pair weight and never influence any sum.
+        Shares :func:`annyun.velocity.dress_with_isotropic_residual`
+        with the point-grid model, so the two paths cannot drift apart, with
+        the per-bin residual ``sigma_X^2[b1] + sigma_Y^2[b2]``. Values on
+        non-contributing cells are zeroed after the fact; they multiply an
+        exactly zero pair weight and never influence any sum.
         """
         tables = self.inputs.tables
-        residual = self._channel_residual(name)
+        names = ("m10", "c20", "c02")
+        if tables.has_higher_order:
+            names += _HIGHER_NAMES
+        central = {
+            key: np.asarray(getattr(tables, key), dtype=float) for key in names
+        }
         with np.errstate(invalid="ignore"):
-            m10 = np.asarray(tables.m10, dtype=float)
-            fields: dict[str, FloatArray] = {
-                "J10": m10,
-                "J20": np.asarray(tables.c20, dtype=float) + residual + m10**2,
-                "J02": np.asarray(tables.c02, dtype=float) + residual,
+            raw = dress_with_isotropic_residual(
+                central, self._channel_residual(name)
+            )
+            raw_names = ("m10", "m20", "m02")
+            if raw.has_higher_order:
+                raw_names += ("m30", "m12", "m40", "m22", "m04")
+            fields = {
+                f"J{raw_name[1:]}": getattr(raw, raw_name)
+                for raw_name in raw_names
             }
-            if tables.has_higher_order:
-                c20_g = np.asarray(tables.c20, dtype=float) + residual
-                c02_g = np.asarray(tables.c02, dtype=float) + residual
-                c30 = np.asarray(tables.c30, dtype=float)
-                c12 = np.asarray(tables.c12, dtype=float)
-                residual_sq = residual**2
-                c40_g = (
-                    np.asarray(tables.c40, dtype=float)
-                    + 6.0 * residual * np.asarray(tables.c20, dtype=float)
-                    + 3.0 * residual_sq
-                )
-                c22_g = (
-                    np.asarray(tables.c22, dtype=float)
-                    + residual
-                    * (
-                        np.asarray(tables.c20, dtype=float)
-                        + np.asarray(tables.c02, dtype=float)
-                    )
-                    + residual_sq
-                )
-                c04_g = (
-                    np.asarray(tables.c04, dtype=float)
-                    + 6.0 * residual * np.asarray(tables.c02, dtype=float)
-                    + 3.0 * residual_sq
-                )
-                fields["J30"] = c30 + 3.0 * m10 * c20_g + m10**3
-                fields["J12"] = c12 + m10 * c02_g
-                fields["J40"] = c40_g + 4.0 * m10 * c30 + 6.0 * m10**2 * c20_g + m10**4
-                fields["J22"] = c22_g + 2.0 * m10 * c12 + m10**2 * c02_g
-                fields["J04"] = c04_g
         contributing = self._contributing
         return {
             key: np.where(contributing, value, 0.0) for key, value in fields.items()
@@ -1034,23 +1033,20 @@ class BinnedHaloModel:
             base = (measure * occupancy)[:, None] * kernel
             D = np.sum(base, axis=0) * self.r_valid
             J20 = np.sum(base * pair_sigma_sq[:, None], axis=0) * self.r_valid
-            zeros = np.zeros_like(D)
-            higher: dict[str, FloatArray] = {}
+            J22 = None
             if include_higher:
                 J22 = np.sum(base * (pair_sigma_sq**2)[:, None], axis=0) * self.r_valid
-                higher = {
-                    "J30": zeros.copy(),
-                    "J12": zeros.copy(),
-                    "J40": 3.0 * J22,
-                    "J22": J22,
-                    "J04": 3.0 * J22,
-                }
+            gaussian = isotropic_gaussian_pair_densities(D, J20, J22)
             return moments_from_densities(
                 D,
-                zeros,
-                J20,
-                J20.copy(),
-                **higher,
+                gaussian["J10"],
+                gaussian["J20"],
+                gaussian["J02"],
+                **{
+                    key: gaussian[key]
+                    for key in ("J30", "J12", "J40", "J22", "J04")
+                    if key in gaussian
+                },
                 tolerance=self.tolerance,
                 allow_signed_density=True,
                 r=r,
@@ -1075,16 +1071,30 @@ class BinnedHaloModel:
     def _lambda_ss(self, r: FloatArray, nodes: FloatArray, z: float) -> FloatArray:
         """Satellite-profile self-convolution by direct real-space quadrature.
 
-        ``lambda_ss(r | M) = int d^3x u(x | M) u(|x - r| | M)`` evaluated with
-        Gauss-Legendre quadrature in ``(s, mu)``.  Unlike the Fourier route
-        used by the point-grid ``HaloModel``, this kernel is exactly zero
-        beyond twice the halo radius and non-negative everywhere, so the
-        one-halo pair density carries no finite-window Hankel ringing on the
-        coarse trust-floor radial grids typical of binned emulator inputs.
+        ``lambda_ss(r | M) = int d^3x u(x | M) u(|x - r| | M)``.  Unlike the
+        Fourier route used by the point-grid ``HaloModel``, this kernel is
+        exactly zero beyond twice the halo radius and non-negative everywhere,
+        so the one-halo pair density carries no finite-window Hankel ringing on
+        the coarse trust-floor radial grids typical of binned emulator inputs.
+
+        The azimuth is analytic.  The polar integral is taken in the separation
+        ``d = |x - r|`` rather than in ``mu``: since ``d dd = -r s dmu``,
+
+            int_{-1}^{1} dmu u(d) = (1 / (r s)) int_{|r-s|}^{r+s} d u(d) dd,
+
+        and the integrand ``d u(d)`` is bounded where ``u(d)`` alone diverges
+        as ``1/d`` for an NFW cusp -- which happens whenever ``s`` approaches
+        ``r`` and ``mu -> 1``.  Gauss-Legendre converges slowly through that
+        integrable singularity and not at all quickly enough to justify the
+        "accurate real-space alternative" this route is meant to be; in ``d``
+        there is no singularity to converge through.  The upper limit is
+        clipped to ``R_h`` so the integrand is continuous as well as bounded,
+        and separations beyond ``2 R_h`` are skipped because the convolution
+        vanishes there exactly.
         """
         n_q = self.one_halo_quadrature_points
         x_s, w_s = np.polynomial.legendre.leggauss(n_q)
-        x_m, w_m = np.polynomial.legendre.leggauss(n_q)
+        x_d, w_d = np.polynomial.legendre.leggauss(n_q)
         _, R_h = self.profile.c_and_R(nodes, z, self.cosmo)
         R_h = np.asarray(R_h, dtype=float)
         out = np.zeros((nodes.size, r.size))
@@ -1092,26 +1102,67 @@ class BinnedHaloModel:
             R = float(R_h[i])
             if not np.isfinite(R) or R <= 0.0:
                 continue
-            if float(r[0]) > 2.0 * R:
+            supported = r < 2.0 * R
+            if not np.any(supported):
                 continue
-            s = 0.5 * R * (x_s + 1.0)
-            ws = 0.5 * R * w_s
-            u_s = np.asarray(
-                self.profile.u_r(s, nodes[i : i + 1], z, self.cosmo), dtype=float
-            )[0]
-            # |x - r| on the (r, s, mu) lattice
-            dist = np.sqrt(
-                r[:, None, None] ** 2
-                + s[None, :, None] ** 2
-                - 2.0 * r[:, None, None] * s[None, :, None] * x_m[None, None, :]
+            r_active = r[supported]
+            # The s-integrand is only piecewise smooth: its d-limits switch
+            # branch where the shells stop overlapping (s = r - R_h), where the
+            # upper limit reaches R_h (s = R_h - r), and where |r - s| changes
+            # sign (s = r). A single Gauss-Legendre panel across those kinks is
+            # what limits this quadrature once the d-singularity is gone, so
+            # integrate panel by panel; degenerate panels have zero width and
+            # contribute nothing.
+            breaks = np.sort(
+                np.stack(
+                    [
+                        np.clip(R - r_active, 0.0, R),
+                        np.clip(r_active, 0.0, R),
+                        np.clip(r_active - R, 0.0, R),
+                    ],
+                    axis=1,
+                ),
+                axis=1,
             )
-            u_d = np.asarray(
-                self.profile.u_r(dist.reshape(1, -1)[0], nodes[i : i + 1], z, self.cosmo),
+            edges = np.concatenate(
+                [
+                    np.zeros((r_active.size, 1)),
+                    breaks,
+                    np.full((r_active.size, 1), R),
+                ],
+                axis=1,
+            )
+            half_s = 0.5 * (edges[:, 1:] - edges[:, :-1])
+            middle_s = 0.5 * (edges[:, 1:] + edges[:, :-1])
+            s = (
+                middle_s[:, :, None] + half_s[:, :, None] * x_s[None, None, :]
+            ).reshape(r_active.size, -1)
+            ws = (half_s[:, :, None] * w_s[None, None, :]).reshape(
+                r_active.size, -1
+            )
+            s_safe = np.where(s > 0.0, s, 1.0)
+            u_s = np.asarray(
+                self.profile.u_r(s.ravel(), nodes[i : i + 1], z, self.cosmo),
                 dtype=float,
-            )[0].reshape(dist.shape)
-            inner = np.sum(u_d * w_m[None, None, :], axis=2)
-            out[i] = 2.0 * np.pi * np.sum(
-                (ws * s**2 * u_s)[None, :] * inner, axis=1
+            )[0].reshape(s.shape)
+            lower = np.abs(r_active[:, None] - s)
+            upper = np.minimum(r_active[:, None] + s, R)
+            overlaps = upper > lower
+            half = 0.5 * (upper - lower)
+            middle = 0.5 * (upper + lower)
+            separation = middle[:, :, None] + half[:, :, None] * x_d[None, None, :]
+            u_d = np.asarray(
+                self.profile.u_r(
+                    separation.ravel(), nodes[i : i + 1], z, self.cosmo
+                ),
+                dtype=float,
+            )[0].reshape(separation.shape)
+            polar = half * ((separation * u_d) @ w_d)
+            polar = np.where(overlaps, polar, 0.0) / (
+                r_active[:, None] * s_safe
+            )
+            out[i, supported] = 2.0 * np.pi * np.sum(
+                ws * s**2 * u_s * polar, axis=1
             )
         return out
 
@@ -1146,7 +1197,6 @@ class BinnedHaloModel:
             one_halo, two_halo, tolerance=self.tolerance
         )
         assumptions = self._assumptions()
-        assumptions["r_valid"] = tuple(bool(v) for v in self.r_valid)
         result = GalaxyVelocityMomentsResult(
             r=self.inputs.tables.r,
             n_c=self.n_c,
@@ -1159,6 +1209,8 @@ class BinnedHaloModel:
             profile_geometry="host_center",
             assumptions=assumptions,
             numerical_tolerance=self.tolerance,
+            support=self.r_valid.copy(),
+            source="binned",
         )
         self._result_cache = result
         return result

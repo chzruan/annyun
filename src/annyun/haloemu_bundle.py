@@ -52,6 +52,7 @@ from typing import Literal, Mapping, Sequence
 import numpy as np
 from numpy.typing import NDArray
 
+from .cosmology import halo_radius_from_omega_m
 from .binned import (
     BinnedCoverage,
     BinnedHaloInputs,
@@ -64,7 +65,6 @@ FloatArray = NDArray[np.float64]
 
 _MOMENTS = ("m10", "c20", "c02", "c12", "c30", "c40", "c04", "c22")
 _HIGHER = ("c30", "c12", "c40", "c22", "c04")
-_RHO_CRIT_0 = 2.77536627e11  # (Msun/h) / (Mpc/h)^3
 
 
 @dataclass(frozen=True)
@@ -107,10 +107,9 @@ class HaloemuCumulativeMassFunction:
 
 def _r200c_comoving(logM: FloatArray, omega_m: float, z: float) -> FloatArray:
     """Comoving R200c in Mpc/h (the wedge-mask geometry scale)."""
-    e_sq = omega_m * (1.0 + z) ** 3 + (1.0 - omega_m)
-    mass = 10.0 ** np.asarray(logM, dtype=float)
-    r_phys = (3.0 * mass / (4.0 * np.pi * 200.0 * _RHO_CRIT_0 * e_sq)) ** (1.0 / 3.0)
-    return r_phys * (1.0 + z)
+    return halo_radius_from_omega_m(
+        10.0 ** np.asarray(logM, dtype=float), z, omega_m, halo_def="200c"
+    )
 
 
 def _rebin_fine_n_bin(

@@ -266,3 +266,95 @@ def test_halo_model_warns_on_nan_in_dn(small_inputs):
     profile = NFWProfile(c_model="duffy08", halo_def="200m")
     with pytest.warns(UserWarning, match="NaN"):
         HaloModel(profile=profile, **bad)
+
+
+def test_halo_model_rejects_an_unrealizable_default_convention_hod(small_inputs):
+    """Theory and mock must agree on which occupation models are valid.
+
+    The default moments assume Poisson satellites and a central in every halo
+    that hosts one, which no sampler can realize where 1 - exp(-N_s) > N_c.
+    """
+    from annyun.hod import HOD
+
+    class SatellitesWithoutCentrals(HOD):
+        def N_c(self, logM):
+            return np.full_like(np.asarray(logM, dtype=float), 1e-3)
+
+        def N_s(self, logM):
+            return np.full_like(np.asarray(logM, dtype=float), 1.5)
+
+    hm = HaloModel(profile=NFWProfile(), **small_inputs)
+    with pytest.raises(ValueError, match="cannot realize"):
+        hm.galaxy_clustering(SatellitesWithoutCentrals())
+    # Number densities do not use the factorial moments, so they stay available.
+    n_c, n_s, n_g = hm.number_densities(SatellitesWithoutCentrals())
+    assert n_g == pytest.approx(n_c + n_s)
+
+
+def test_halo_model_leaves_custom_moment_conventions_unchecked(small_inputs):
+    """An HOD supplying its own factorial moments is not bound by that constraint."""
+    from annyun.hod import HOD
+
+    class SatelliteOnly(HOD):
+        def N_c(self, logM):
+            return np.zeros_like(np.asarray(logM, dtype=float))
+
+        def N_s(self, logM):
+            return np.ones_like(np.asarray(logM, dtype=float))
+
+        def NcNs(self, logM):
+            return np.zeros_like(np.asarray(logM, dtype=float))
+
+        def NsNs_minus_1(self, logM):
+            return np.ones_like(np.asarray(logM, dtype=float))
+
+    hm = HaloModel(profile=NFWProfile(), **small_inputs)
+    result = hm.galaxy_clustering(SatelliteOnly())
+    assert result.n_c == 0.0
+    assert result.n_s > 0.0
+
+
+def test_mass_resolution_sensitivity_reports_a_coarsening_shift(small_inputs):
+    """The point-grid analogue of BinnedHaloModel.coarsening_sensitivity."""
+    from annyun.hod import ZhengHOD
+
+    fine = dict(small_inputs)
+    logM = np.linspace(11.5, 14.5, 21)
+    b = 1.0 + 0.1 * np.arange(logM.size)
+    a = (fine["r"] / 5.0) ** -1.5 * np.exp(-fine["r"] / 30.0)
+    fine.update(
+        logM=logM,
+        dn_dlogM=1e-3 * 10.0 ** (-logM),
+        xi_hh=(b[:, None, None] * b[None, :, None]) * a[None, None, :],
+    )
+    hm = HaloModel(profile=NFWProfile(), **fine)
+    hod = ZhengHOD(logMcut=12.5, logM1=13.5, alpha=1.0, sigma=0.3)
+
+    sensitivity = hm.mass_resolution_sensitivity(hod)
+    assert sensitivity.convergence_claim is False
+    assert sensitivity.coarse_logM.size == 11
+    assert sensitivity.coarse_logM[0] == logM[0]
+    assert sensitivity.coarse_logM[-1] == logM[-1]
+    assert sensitivity.delta_xi_gg.shape == fine["r"].shape
+    # A real diagnostic: coarsening a steep HMF times a steep HOD moves n_g.
+    assert abs(sensitivity.delta_n_g) > 0.0
+
+
+def test_mass_resolution_sensitivity_needs_enough_nodes(small_inputs):
+    from annyun.hod import ZhengHOD
+
+    hm = HaloModel(profile=NFWProfile(), **small_inputs)
+    small = dict(small_inputs)
+    logM = np.linspace(12.0, 14.0, 4)
+    b = np.ones(logM.size)
+    a = (small["r"] / 5.0) ** -1.5
+    small.update(
+        logM=logM,
+        dn_dlogM=1e-3 * 10.0 ** (-logM),
+        xi_hh=(b[:, None, None] * b[None, :, None]) * a[None, None, :],
+    )
+    coarse = HaloModel(profile=NFWProfile(), **small)
+    with pytest.raises(ValueError, match="at least 5 mass nodes"):
+        coarse.mass_resolution_sensitivity(
+            ZhengHOD(logMcut=12.5, logM1=13.5, alpha=1.0, sigma=0.3)
+        )

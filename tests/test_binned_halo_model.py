@@ -321,7 +321,8 @@ def test_missing_cells_mask_raise_and_drop_policies():
     assert not model.r_valid[2] and bool(np.all(np.delete(model.r_valid, 2)))
     result = model.galaxy_velocity_moments()
     assert result.total.D[2] == 0.0 and not result.total.valid[2]
-    assert result.assumptions["r_valid"][2] is False
+    assert result.supported[2] == False  # noqa: E712 - explicit numpy bool
+    assert result.source == "binned"
     ingredients = model.liulu_ingredients()
     assert not ingredients.valid[2]
     # raise policy is loud and names the counts
@@ -471,3 +472,196 @@ def test_liulu_ingredients_are_plain_and_do_not_touch_streaming(monkeypatch):
         assert np.all(np.isfinite(compact[name])), name
     assert np.all(compact["m10"] < 0.0)
     assert ingredients.error_budget.dropped_pair_fraction.shape == ingredients.r.shape
+
+
+# --------------------------------------------------------------------- #
+# 9. validation gates must survive NaN outside VALID cells
+# --------------------------------------------------------------------- #
+
+def _tables_kwargs(*, asymmetric, nan_excluded_cell):
+    """Synthetic table arrays, optionally asymmetric and/or NaN-on-EXCLUDED.
+
+    The NaN pattern is the one ``haloemu_bundle`` produces: a wedge cell is
+    declared EXCLUDED with ``xi_hh = -1`` while its moments stay NaN.
+    """
+    tables = synthetic_tables(B=3)
+    fields = {name: np.array(getattr(tables, name)) for name in MOMENTS}
+    xi = np.array(tables.xi_hh)
+    status = np.array(tables.status)
+    if asymmetric:
+        fields["m10"][0, 1, :] = -9.9e3          # m10[1, 0] left untouched
+    if nan_excluded_cell:
+        status[2, 2, 0] = int(CellStatus.EXCLUDED)
+        xi[2, 2, 0] = -1.0
+        for name in MOMENTS:
+            fields[name][2, 2, 0] = np.nan
+    return dict(r=tables.r, xi_hh=xi, status=status, **fields)
+
+
+@pytest.mark.parametrize("nan_excluded_cell", [False, True])
+def test_asymmetric_moments_are_rejected_even_beside_nan_cells(nan_excluded_cell):
+    """A NaN outside VALID must not disable the bin-exchange symmetry gate.
+
+    ``np.max`` over a selection containing NaN returns NaN, and
+    ``NaN > tolerance`` is False, so the comparison used to accept any
+    asymmetry as soon as one EXCLUDED cell carried NaN moments.
+    """
+    with pytest.raises(ValueError, match="asymmetric under bin exchange"):
+        BinnedHaloPairTables(
+            **_tables_kwargs(asymmetric=True, nan_excluded_cell=nan_excluded_cell)
+        )
+
+
+def test_nan_moments_on_excluded_cells_remain_legal():
+    tables = BinnedHaloPairTables(
+        **_tables_kwargs(asymmetric=False, nan_excluded_cell=True)
+    )
+    assert np.isnan(tables.m10[2, 2, 0])
+    assert tables.status[2, 2, 0] == CellStatus.EXCLUDED
+
+
+def test_cumulative_n_returning_nan_is_rejected_not_skipped():
+    """Same trap: a NaN made the n_bin consistency comparison silently pass."""
+
+    class NaNCumulative(ExponentialCumulative):
+        def n_greater_than(self, logM):
+            values = np.array(super().n_greater_than(logM), dtype=float)
+            values[-1] = np.nan
+            return values
+
+    inputs = synthetic_inputs()
+    with pytest.raises(ValueError, match="non-finite"):
+        BinnedHaloInputs(
+            binning=inputs.binning,
+            n_bin=inputs.n_bin,
+            tables=inputs.tables,
+            coverage=inputs.coverage,
+            cumulative_n=NaNCumulative(),
+        )
+
+
+def test_binned_model_rejects_an_unrealizable_default_convention_hod():
+    class SatellitesWithoutCentrals(HOD):
+        def N_c(self, logM):
+            return np.full_like(np.asarray(logM, dtype=float), 1e-3)
+
+        def N_s(self, logM):
+            return np.full_like(np.asarray(logM, dtype=float), 1.5)
+
+    from astropy.cosmology import FlatLambdaCDM
+
+    with pytest.raises(ValueError, match="cannot realize"):
+        BinnedHaloModel(
+            synthetic_inputs(),
+            SatellitesWithoutCentrals(),
+            cosmo=FlatLambdaCDM(H0=67.66, Om0=0.3111),
+            profile=NFWProfile(),
+            support_occupancy_tolerance=np.inf,
+        )
+
+
+def test_lambda_ss_matches_the_analytic_uniform_sphere_convolution():
+    """The polar integral runs over the separation, not over mu.
+
+    ``u(|x - r|)`` diverges as ``1/d`` whenever ``s`` approaches ``r`` and
+    ``mu -> 1``, and Gauss-Legendre converges slowly through that integrable
+    singularity. Taken in ``d``, and split at the kinks where the ``d`` limits
+    switch branch, the same quadrature is exact for a piecewise-polynomial
+    profile -- so a uniform sphere reproduces the sphere-lens volume.
+    """
+    from astropy.cosmology import FlatLambdaCDM
+
+    from annyun.profiles import Profile
+
+    radius = 1.4
+
+    class UniformSphere(Profile):
+        def c_and_R(self, logM, z, cosmo):
+            size = np.asarray(logM).size
+            return np.ones(size), np.full(size, radius)
+
+        def u_r(self, r, logM, z, cosmo):
+            values = np.asarray(r, dtype=float)[None, :]
+            inside = (values > 0.0) & (values <= radius)
+            return np.broadcast_to(
+                np.where(inside, 3.0 / (4.0 * np.pi * radius**3), 0.0),
+                (np.asarray(logM).size, values.shape[1]),
+            ).copy()
+
+        def u_k(self, k, logM, z, cosmo):
+            x = np.asarray(k, dtype=float)[None, :] * radius
+            safe = np.where(x == 0.0, 1.0, x)
+            u = np.where(
+                x == 0.0,
+                1.0,
+                3.0 * (np.sin(safe) - safe * np.cos(safe)) / safe**3,
+            )
+            return np.broadcast_to(u, (np.asarray(logM).size, u.shape[1])).copy()
+
+    model = BinnedHaloModel(
+        synthetic_inputs(),
+        UnitHOD(),
+        cosmo=FlatLambdaCDM(H0=70.0, Om0=0.3),
+        profile=UniformSphere(),
+        support_occupancy_tolerance=np.inf,
+        one_halo_quadrature_points=16,
+    )
+    r = np.geomspace(0.05, 3.5, 40)
+    computed = model._lambda_ss(r, np.array([13.0]), 0.25)[0]
+
+    lens = (
+        3.0
+        * (4.0 * radius + r)
+        * (2.0 * radius - r) ** 2
+        / (64.0 * np.pi * radius**6)
+    )
+    analytic = np.where(r < 2.0 * radius, lens, 0.0)
+    inside = analytic > 0.0
+    np.testing.assert_allclose(computed[inside], analytic[inside], rtol=1e-10)
+    # Compact support: exactly zero beyond 2 R_h, not merely small.
+    np.testing.assert_array_equal(
+        computed[~inside], np.zeros(int(np.count_nonzero(~inside)))
+    )
+
+
+def test_binned_and_point_grid_agree_on_the_residual_dressing():
+    """Both models must dress halo moments with the same algebra.
+
+    They used to hold two hand-written copies of the same eight formulas, kept
+    in step only by a comment; this asserts the invariant that comment stood
+    for.
+    """
+    from astropy.cosmology import FlatLambdaCDM
+
+    from annyun.velocity_moments import HaloPairMoments, _HostCenterRawMoments
+
+    inputs = synthetic_inputs(B=4)
+    tables = inputs.tables
+    sigma_c = np.array([1.0e4, 1.2e4, 1.5e4, 1.9e4])
+    sigma_s = np.array([4.0e4, 4.4e4, 5.1e4, 6.0e4])
+
+    model = BinnedHaloModel(
+        inputs,
+        UnitHOD(),
+        cosmo=FlatLambdaCDM(H0=70.0, Om0=0.3),
+        dispersions=PerBinVelocityDispersions(
+            sigma_c_sq=sigma_c, sigma_s_sq=sigma_s
+        ),
+        support_occupancy_tolerance=np.inf,
+    )
+    binned_fields = model._dressed_raw_fields("cs")
+
+    names = ("m10", "c20", "c02") + MOMENTS[3:]
+    point_grid = _HostCenterRawMoments(
+        HaloPairMoments(**{name: getattr(tables, name) for name in names}),
+        sigma_c,
+        sigma_s,
+    ).fields(slice(0, tables.n_bins))
+
+    for density, raw in zip(
+        ("J10", "J20", "J02", "J30", "J12", "J40", "J22", "J04"),
+        ("m10", "m20", "m02", "m30", "m12", "m40", "m22", "m04"),
+    ):
+        np.testing.assert_allclose(
+            binned_fields[density], point_grid[raw], rtol=0.0, atol=0.0
+        )

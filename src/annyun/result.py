@@ -5,6 +5,23 @@ import numpy as np
 
 
 @dataclass(frozen=True)
+class MassResolutionSensitivity:
+    """Difference between a fine and a coarsened mass grid.
+
+    A *sensitivity* diagnostic only: agreement between two resolutions bounds
+    neither the error of the finer one nor the continuum limit, which is why
+    ``convergence_claim`` is always ``False``.
+    """
+
+    coarse_logM: np.ndarray
+    delta_n_c: float
+    delta_n_s: float
+    delta_n_g: float
+    delta_xi_gg: np.ndarray
+    convergence_claim: bool = False
+
+
+@dataclass(frozen=True)
 class ClusteringResult:
     r: np.ndarray
     k: np.ndarray

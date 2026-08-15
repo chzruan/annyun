@@ -60,7 +60,7 @@ def _as_grid(
         raise ValueError(
             f"{name} must be a 1D array with at least {minimum_size} entries"
         )
-    if np.any(~np.isfinite(array)):
+    if not np.all(np.isfinite(array)):
         raise ValueError(f"{name} must contain only finite values")
     if positive and np.any(array <= 0.0):
         raise ValueError(f"{name} must be strictly positive")
@@ -73,7 +73,7 @@ def _as_array(name: str, values: ArrayLike, shape: tuple[int, ...]) -> FloatArra
     array = np.asarray(values, dtype=float)
     if array.shape != shape:
         raise ValueError(f"{name} has shape {array.shape}; expected {shape}")
-    if np.any(~np.isfinite(array)):
+    if not np.all(np.isfinite(array)):
         raise ValueError(f"{name} must contain only finite values")
     return array
 
@@ -90,7 +90,7 @@ def _as_nonnegative_mass_field(
 def _validate_pair_density(
     name: str, values: FloatArray, tolerance: float
 ) -> None:
-    if np.any(~np.isfinite(values)):
+    if not np.all(np.isfinite(values)):
         raise ValueError(f"{name} must contain only finite values")
     scale = max(1.0, float(np.max(np.abs(values), initial=0.0)))
     minimum = float(np.min(values, initial=0.0))
@@ -176,7 +176,13 @@ class _ArrayExcessCorrelation:
 
 @dataclass(frozen=True)
 class _ProfiledFourierExcessCorrelation:
-    """Lazily transform a profiled halo-excess field for an M1 chunk."""
+    """Lazily transform a profiled halo-excess field for an M1 chunk.
+
+    The transform depends only on ``P_hh`` and the satellite profiles, both
+    fixed for the lifetime of a ``HaloModel``, so an owner-supplied ``cache``
+    lets the result survive across HOD evaluations instead of being rebuilt on
+    every call to ``galaxy_clustering`` or ``galaxy_velocity_moments``.
+    """
 
     r: FloatArray
     transform_r: FloatArray
@@ -184,6 +190,8 @@ class _ProfiledFourierExcessCorrelation:
     P_hh: FloatArray
     profile_1: FloatArray | None = None
     profile_2: FloatArray | None = None
+    cache: dict[tuple[str, int, int], FloatArray] | None = None
+    cache_key: str = ""
 
     def __post_init__(self) -> None:
         r = _as_grid("r", self.r, positive=True, minimum_size=1)
@@ -216,6 +224,11 @@ class _ProfiledFourierExcessCorrelation:
         return self.P_hh.shape[0]
 
     def mass1_chunk(self, mass1: slice) -> FloatArray:
+        key = (self.cache_key, mass1.start, mass1.stop)
+        if self.cache is not None:
+            cached = self.cache.get(key)
+            if cached is not None:
+                return cached
         power = self.P_hh[mass1]
         if self.profile_1 is not None:
             power = power * self.profile_1[mass1, None, :]
@@ -224,9 +237,11 @@ class _ProfiledFourierExcessCorrelation:
         paired_r, xi = pk2xi_along_axis(self.transform_k, power, axis=-1)
         if not np.allclose(paired_r, self.transform_r):
             raise ValueError("profiled pair kernel returned an inconsistent r grid")
-        if np.array_equal(self.r, self.transform_r):
-            return xi
-        return interp_along_last_logx(self.transform_r, xi, self.r)
+        if not np.array_equal(self.r, self.transform_r):
+            xi = interp_along_last_logx(self.transform_r, xi, self.r)
+        if self.cache is not None:
+            self.cache[key] = xi
+        return xi
 
 
 ExcessCorrelation = _ArrayExcessCorrelation | _ProfiledFourierExcessCorrelation
@@ -293,7 +308,7 @@ class _OneHaloPairKernel:
                 if evaluated is None
                 else self.mass_weight * evaluated
             )
-            if np.any(~np.isfinite(integrand)):
+            if not np.all(np.isfinite(integrand)):
                 raise ValueError("one-halo weighted integrand must be finite")
             result = _integrate_one_halo_mass_weight(self.logM, integrand)
             if field is None and validate_pair_density:
@@ -415,7 +430,7 @@ class _TwoHaloPairKernel:
             weight = pair_factor
             weight *= self.weight_1[mass1, None, None]
             weight *= self.weight_2[None, :, None]
-            if np.any(~np.isfinite(weight)):
+            if not np.all(np.isfinite(weight)):
                 raise ValueError(f"{self.channel} actual-pair weight must be finite")
             yield mass1, weight
 
@@ -449,7 +464,7 @@ class _TwoHaloPairKernel:
                     field, mass1=mass1, logM=self.logM, r=self.r
                 )
                 integrand = weight if evaluated is None else weight * evaluated
-                if np.any(~np.isfinite(integrand)):
+                if not np.all(np.isfinite(integrand)):
                     raise ValueError("two-halo weighted integrand must be finite")
                 inner[name][mass1] = np.trapezoid(
                     integrand, self.logM, axis=1
@@ -565,6 +580,7 @@ def _build_galaxy_pair_kernels(
     transform_u_s_k: ArrayLike,
     pair_density_tolerance: float = 1e-12,
     default_chunk_size: int = 8,
+    profiled_excess_cache: dict[tuple[str, int, int], FloatArray] | None = None,
 ) -> _GalaxyPairKernels:
     """Build validated mass-resolved pair kernels from ``HaloModel`` arrays."""
     logM_array = _as_grid("logM", logM)
@@ -653,6 +669,7 @@ def _build_galaxy_pair_kernels(
         )
 
         def profiled_excess(
+            channel: str,
             profile_1: FloatArray | None,
             profile_2: FloatArray | None,
         ) -> _ProfiledFourierExcessCorrelation:
@@ -663,6 +680,8 @@ def _build_galaxy_pair_kernels(
                 P_hh=P_hh,
                 profile_1=profile_1,
                 profile_2=profile_2,
+                cache=profiled_excess_cache,
+                cache_key=channel,
             )
 
         fourier_common = dict(transform_k=transform_k_array, P_hh=P_hh)
@@ -670,7 +689,7 @@ def _build_galaxy_pair_kernels(
             "cs",
             weight_1=w_cs_1,
             weight_2=w_cs_2,
-            excess=profiled_excess(None, u_s_k),
+            excess=profiled_excess("cs", None, u_s_k),
             profile_2=u_s_k,
             **fourier_common,
             **common,
@@ -679,7 +698,7 @@ def _build_galaxy_pair_kernels(
             "sc",
             weight_1=w_sc_1,
             weight_2=w_sc_2,
-            excess=profiled_excess(u_s_k, None),
+            excess=profiled_excess("sc", u_s_k, None),
             profile_1=u_s_k,
             **fourier_common,
             **common,
@@ -688,7 +707,7 @@ def _build_galaxy_pair_kernels(
             "ss",
             weight_1=w_s_1,
             weight_2=w_s_2,
-            excess=profiled_excess(u_s_k, u_s_k),
+            excess=profiled_excess("ss", u_s_k, u_s_k),
             profile_1=u_s_k,
             profile_2=u_s_k,
             **fourier_common,

@@ -5,8 +5,8 @@ __version__ = "0.2.0"
 from .halo_model import HaloModel
 from .hod import HOD, ZhengHOD
 from .profiles import Profile, NFWProfile
-from .result import ClusteringResult
-from .velocity_moments import (
+from .result import ClusteringResult, MassResolutionSensitivity
+from .velocity import (
     CallableGalaxyVelocityDispersions,
     CallableHaloPairMoments,
     CentralVelocityMoments,
@@ -66,6 +66,7 @@ __all__ = [
     "Profile",
     "NFWProfile",
     "ClusteringResult",
+    "MassResolutionSensitivity",
     "CallableGalaxyVelocityDispersions",
     "CallableHaloPairMoments",
     "CentralVelocityMoments",

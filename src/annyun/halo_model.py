@@ -12,11 +12,12 @@ from .ft import (
     paired_k_from_r,
 )
 from .grids import validate_grids
+from .hod import HOD
 from .profiles import Profile
 from .pair_kernels import _GalaxyPairKernels, _build_galaxy_pair_kernels
 from .profile_geometry import _IsotropicSatelliteOffsetKernels
-from .result import ClusteringResult
-from .velocity_moments import (
+from .result import ClusteringResult, MassResolutionSensitivity
+from .velocity import (
     DirectGalaxyVelocityDispersions,
     GalaxyVelocityDispersionProvider,
     GalaxyVelocityMomentsResult,
@@ -77,7 +78,7 @@ class HaloModel:
             raise ValueError(
                 f"xi_hh has shape {xi_hh.shape}; expected ({N_M}, {N_M}, {N_r})"
             )
-        if np.any(~np.isfinite(xi_hh)):
+        if not np.all(np.isfinite(xi_hh)):
             raise ValueError("xi_hh must contain only finite values")
         if not isinstance(profile, Profile):
             raise TypeError("profile must be an annyun.Profile instance")
@@ -157,6 +158,10 @@ class HaloModel:
         self.P_hh_k = P_hh_k
         self.P_hh_transform_k = P_hh_transform_k
         self._offset_geometry_cache = {}
+        # The profiled halo-excess transforms depend only on P_hh and the
+        # satellite profiles, both fixed here, so they are cached across HOD
+        # evaluations rather than rebuilt per call.
+        self._profiled_excess_cache: dict = {}
 
     @staticmethod
     def _prepare_transform_xi_hh(logM, r, xi_hh, transform_r, transform_xi_hh):
@@ -182,7 +187,7 @@ class HaloModel:
                 "transform_xi_hh has shape "
                 f"{transform_xi_hh.shape}; expected ({N_M}, {N_M}, {transform_r.size})"
             )
-        if np.any(~np.isfinite(transform_xi_hh)):
+        if not np.all(np.isfinite(transform_xi_hh)):
             raise ValueError("transform_xi_hh must contain only finite values")
         sym = 0.5 * (transform_xi_hh + transform_xi_hh.transpose(1, 0, 2))
         asym = np.max(np.abs(transform_xi_hh - sym))
@@ -209,7 +214,7 @@ class HaloModel:
                 raise ValueError(
                     f"hod.{name} returned shape {arr.shape}; expected {self.logM.shape}"
                 )
-            if np.any(~np.isfinite(arr)):
+            if not np.all(np.isfinite(arr)):
                 raise ValueError(f"hod.{name} must contain only finite values")
             out[name] = arr
         if np.any((out["N_c"] < 0.0) | (out["N_c"] > 1.0)):
@@ -219,6 +224,16 @@ class HaloModel:
                 continue
             if np.any(out[name] < 0.0):
                 raise ValueError(f"hod.{name} must be non-negative")
+        # The factorial moments are only used when include_moments is set, and
+        # the constraint they carry applies only to the base-class defaults, so
+        # an HOD supplying its own moments (a satellite-only diagnostic, say)
+        # is deliberately left alone.
+        if (
+            include_moments
+            and isinstance(hod, HOD)
+            and hod.uses_default_pair_moments()
+        ):
+            hod.check_realizable(self.logM, N_c=out["N_c"], N_s=out["N_s"])
         return out
 
     def number_densities(self, hod):
@@ -259,6 +274,7 @@ class HaloModel:
             transform_u_s_k=self.transform_u_s_k,
             pair_density_tolerance=pair_density_tolerance,
             default_chunk_size=default_chunk_size,
+            profiled_excess_cache=self._profiled_excess_cache,
         )
 
     def _galaxy_pair_kernels(
@@ -507,6 +523,19 @@ class HaloModel:
         One-halo ``cs/sc`` and ``ss`` raw densities are evaluated directly
         through the same mass-resolved HOD-factorial-moment and profile kernels
         used by :meth:`galaxy_clustering`.
+
+        The pair-density closure ``D = n_g**2 (1 + xi_gg)`` is exact in
+        ``host_center`` for either ``two_halo_profile``, because the density
+        and the 2PCF come from one kernel. The convolved modes rebuild the
+        density by real-space quadrature while :meth:`galaxy_clustering` keeps
+        the Fourier route, so there the two agree only to the accuracy of both
+        quadratures -- roughly a percent -- rather than identically.
+
+        ``profile_geometry='host_center'`` with ``two_halo_profile='fourier'``
+        convolves the pair weight but still reads halo moments at ``R = r``.
+        That is a small correction well outside a halo radius and not a small
+        one inside it, so a warning is issued when the ``r`` grid reaches
+        below the largest halo radius.
         """
         tolerance = float(numerical_tolerance)
         if not np.isfinite(tolerance) or tolerance < 0.0:
@@ -528,6 +557,30 @@ class HaloModel:
                 f"profile_geometry={profile_geometry!r} requires "
                 "two_halo_profile='fourier' so pair densities use the same "
                 "finite-profile convention as galaxy_clustering"
+            )
+        mixed_profile_convention = (
+            profile_geometry == "host_center"
+            and self.two_halo_profile == "fourier"
+        )
+        if mixed_profile_convention and float(self.r[0]) < float(
+            np.max(self.R_h_arr)
+        ):
+            # The pair weight is profile-convolved while the halo moments are
+            # read at R = r, unconvolved. Below a halo radius that is not a
+            # small correction: exclusion makes 1 + xi_hh vanish there, but the
+            # smeared weight does not, so the moments get read from inside the
+            # exclusion zone where they have no defined value.
+            warnings.warn(
+                "profile_geometry='host_center' with two_halo_profile="
+                "'fourier' convolves the pair weight but evaluates the halo "
+                f"moments at R = r; the r grid reaches {float(self.r[0]):.3g} "
+                f"Mpc/h, below the largest halo radius "
+                f"{float(np.max(self.R_h_arr)):.3g} Mpc/h, where that mixes "
+                "two conventions. Use profile_geometry='convolved_second_order'"
+                " or 'convolved_fourth_order' there, or two_halo_profile="
+                "'point'.",
+                UserWarning,
+                stacklevel=2,
             )
         mass_chunk_size = int(mass_chunk_size)
         if mass_chunk_size <= 0:
@@ -628,16 +681,17 @@ class HaloModel:
                 chunk_size=mass_chunk_size,
             )
         else:
+            offset_kernels = self._satellite_offset_kernels(
+                normalization_tolerance=geometry_normalization_tolerance,
+                negative_tolerance=geometry_negative_kernel_tolerance,
+            )
             two_halo = convolved_two_halo_velocity_moments(
                 pair_kernels=pair_kernels.two_halo,
                 source_r=self.transform_r,
                 xi_hh=self.transform_xi_hh,
                 halo_moments=evaluated_halo_moments,
                 dispersions=evaluated_dispersions,
-                offset_kernels=self._satellite_offset_kernels(
-                    normalization_tolerance=geometry_normalization_tolerance,
-                    negative_tolerance=geometry_negative_kernel_tolerance,
-                ),
+                offset_kernels=offset_kernels,
                 tolerance=tolerance,
                 mu_order=geometry_mu_order,
                 radius_chunk_size=geometry_radius_chunk_size,
@@ -651,6 +705,13 @@ class HaloModel:
             two_halo,
             tolerance=tolerance,
         )
+        geometry_assumptions: dict[str, object] = {}
+        if profile_geometry != "host_center":
+            # Read after the calculation: cross-profile kernels are built
+            # lazily, so this is only complete once every mass pair is visited.
+            geometry_assumptions["offset_kernel_normalization_correction"] = (
+                offset_kernels.maximum_normalization_correction
+            )
         return GalaxyVelocityMomentsResult(
             r=self.r,
             n_c=n_c,
@@ -674,8 +735,53 @@ class HaloModel:
                     4 if evaluated_halo_moments.has_higher_order else 2
                 ),
                 "halo_moment_symmetry_tolerance": float(symmetry_tolerance),
+                "mixed_profile_convention": mixed_profile_convention,
+                **geometry_assumptions,
             },
             numerical_tolerance=tolerance,
+        )
+
+    def mass_resolution_sensitivity(self, hod) -> MassResolutionSensitivity:
+        """Re-evaluate clustering on every other mass node and report the shift.
+
+        Every mass integral here is trapezoidal in ``log10 M`` over a steeply
+        falling HMF times a steeply rising HOD, and nothing else on the
+        point-grid path says how well that is resolved -- the binned model has
+        :meth:`BinnedHaloModel.coarsening_sensitivity`, this is its analogue.
+
+        Coarsening uses a subset of the supplied nodes, keeping both endpoints,
+        so no input is re-interpolated and the difference is a pure resolution
+        effect. Like its binned counterpart it makes no convergence claim.
+        """
+        size = self.logM.size
+        if size < 5:
+            raise ValueError(
+                "mass-resolution sensitivity needs at least 5 mass nodes; "
+                f"got {size}"
+            )
+        indices = np.unique(np.concatenate([np.arange(0, size, 2), [size - 1]]))
+        pair = np.ix_(indices, indices)
+        coarse = HaloModel(
+            cosmo=self.cosmo,
+            z=self.z,
+            logM=self.logM[indices],
+            dn_dlogM=self.dn_dlogM[indices],
+            r=self.r,
+            xi_hh=self.xi_hh[pair],
+            profile=self.profile,
+            k=self.k,
+            transform_r=self.transform_r,
+            transform_xi_hh=self.transform_xi_hh[pair],
+            two_halo_profile=self.two_halo_profile,
+        )
+        fine_result = self.galaxy_clustering(hod)
+        coarse_result = coarse.galaxy_clustering(hod)
+        return MassResolutionSensitivity(
+            coarse_logM=self.logM[indices],
+            delta_n_c=fine_result.n_c - coarse_result.n_c,
+            delta_n_s=fine_result.n_s - coarse_result.n_s,
+            delta_n_g=fine_result.n_g - coarse_result.n_g,
+            delta_xi_gg=fine_result.xi_gg - coarse_result.xi_gg,
         )
 
     def _regrid_k(self, arr):

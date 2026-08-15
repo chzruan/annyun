@@ -30,7 +30,7 @@ import numpy as np
 from numpy.polynomial import legendre
 from numpy.typing import ArrayLike, NDArray
 
-from .velocity_moments import (
+from .velocity import (
     GalaxyVelocityMomentsResult,
     PairwiseVelocityMoments,
 )
@@ -46,7 +46,7 @@ def _as_positive_grid(name: str, values: ArrayLike) -> FloatArray:
     array = np.asarray(values, dtype=float)
     if array.ndim != 1 or array.size == 0:
         raise ValueError(f"{name} must be a non-empty one-dimensional array")
-    if np.any(~np.isfinite(array)) or np.any(array <= 0.0):
+    if not np.all(np.isfinite(array)) or np.any(array <= 0.0):
         raise ValueError(f"{name} must contain only finite positive values")
     if np.any(np.diff(array) <= 0.0):
         raise ValueError(f"{name} must be strictly increasing")
@@ -57,7 +57,7 @@ def _as_mu_grid(values: ArrayLike) -> FloatArray:
     array = np.asarray(values, dtype=float)
     if array.ndim != 1 or array.size == 0:
         raise ValueError("mu must be a non-empty one-dimensional array")
-    if np.any(~np.isfinite(array)):
+    if not np.all(np.isfinite(array)):
         raise ValueError("mu must contain only finite values")
     if np.any(np.abs(array) > 1.0 + 1e-12):
         raise ValueError("mu must lie in [-1, 1]")
@@ -76,10 +76,10 @@ def _interpolate_log_radius(
         raise ValueError(
             f"{name} has shape {values.shape}; expected {source_r.shape}"
         )
-    if np.any(~np.isfinite(values)):
+    if not np.all(np.isfinite(values)):
         raise ValueError(f"{name} must contain only finite values")
     target = np.asarray(target_r, dtype=float)
-    if np.any(~np.isfinite(target)) or np.any(target <= 0.0):
+    if not np.all(np.isfinite(target)) or np.any(target <= 0.0):
         raise ValueError("streaming real-space radii must be finite and positive")
     logarithmic_span = np.log(source_r[-1]) - np.log(source_r[0])
     edge_tolerance = 1e-12 * max(1.0, logarithmic_span)
@@ -135,7 +135,7 @@ class _MomentDensityInterpolator:
             density_names += ("J30", "J12", "J40", "J22", "J04")
         for name in density_names:
             values = np.asarray(getattr(self.component, name), dtype=float)
-            if values.shape != shape or np.any(~np.isfinite(values)):
+            if values.shape != shape or not np.all(np.isfinite(values)):
                 raise ValueError(
                     f"component {name} must be finite with shape {shape}"
                 )
@@ -399,7 +399,7 @@ class GalaxyStreamingModel:
     def real_space_pair_density(self, radius: ArrayLike) -> FloatArray:
         """Return the selected components' real-space pair-density sum."""
         radius_array = np.asarray(radius, dtype=float)
-        if np.any(~np.isfinite(radius_array)) or np.any(radius_array <= 0.0):
+        if not np.all(np.isfinite(radius_array)) or np.any(radius_array <= 0.0):
             raise ValueError("radius must contain only finite positive values")
         total = np.zeros(radius_array.shape, dtype=float)
         for component in self._components:
@@ -491,7 +491,7 @@ class GalaxyStreamingModel:
                 axis=-1,
             )
 
-        if np.any(~np.isfinite(pair_density)):
+        if not np.all(np.isfinite(pair_density)):
             raise ValueError("streaming integration produced non-finite pair density")
         scale = max(1.0, float(np.max(np.abs(pair_density), initial=0.0)))
         minimum = float(np.min(pair_density, initial=0.0))

@@ -15,7 +15,7 @@ from .hod import HOD
 from .profiles import Profile
 
 if TYPE_CHECKING:
-    from .velocity_moments import GalaxyVelocityDispersionProvider
+    from .velocity import GalaxyVelocityDispersionProvider
 
 
 def populate_hod(
@@ -177,7 +177,7 @@ def populate_hod(
 
     out_velocity = None
     if velocity_dispersions is not None:
-        from .velocity_moments import (
+        from .velocity import (
             GalaxyVelocityDispersionProvider,
             validate_evaluated_dispersions,
         )
