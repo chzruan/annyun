@@ -72,6 +72,122 @@
 - Roundoff-level negative pair factors at exclusion boundaries now emit a
   diagnostic when set to zero; tolerated negative variance values remain
   unclipped and materially negative values still raise.
+- `HOD` gains `check_realizable` and `uses_default_pair_moments`. The default
+  factorial moments are jointly realizable only where
+  `1 - exp(-N_s) <= N_c`; `populate_hod` already enforced this, and
+  `HaloModel` and `BinnedHaloModel` now apply the same check whenever those
+  defaults are in force, so the theory no longer predicts for occupation
+  models the sampler rejects. An HOD supplying its own `NcNs` /
+  `NsNs_minus_1` is not bound by the constraint and is not checked.
+- `convolved_second_order` and `convolved_fourth_order` pair densities move by
+  up to ~1% in the `cs`/`sc` channels from the compact-support closure below
+  (measured with NFW profiles). The `ss` channel, all normalized moments,
+  `host_center`, and `BinnedHaloModel` are unchanged.
+
+- The velocity sector moved from the single `annyun.velocity_moments` module
+  into the `annyun.velocity` package, split as `_algebra` / `contracts` /
+  `results` / `integration` / `geometry` in that dependency order, so the
+  layer boundaries are real rather than marked by an underscore that four
+  modules imported across anyway. `annyun.velocity_moments` remains as a
+  compatibility surface. The one deferred import that remains is
+  `GalaxyVelocityMomentsResult.streaming_model`, which is a genuine direction
+  inversion and is now documented as such.
+- `GalaxyVelocityMomentsResult` carries `support` and `source` fields.
+  `BinnedHaloModel` reports its radial coverage through `support` (read it as
+  `result.supported`) instead of packing `r_valid` into `assumptions`, which
+  holds provenance rather than data the caller needs.
+- `HaloModel.mass_resolution_sensitivity` re-evaluates clustering on every
+  other supplied mass node and reports the shift — the point-grid analogue of
+  `BinnedHaloModel.coarsening_sensitivity`, and equally not a convergence
+  claim. Nothing else on that path said how well the trapezoidal `log10 M`
+  quadrature was resolved.
+- `profile_geometry='host_center'` with `two_halo_profile='fourier'` now warns
+  when the `r` grid reaches below the largest halo radius: it convolves the
+  pair weight but reads halo moments at `R = r`, and inside a halo radius that
+  mixes two conventions, including reading moments from inside the exclusion
+  zone. The combination is recorded in the result assumptions either way.
+- The pair-density closure claim is qualified where it is not exact. It holds
+  identically on the host-centre path and in `BinnedHaloModel`, which share one
+  pair kernel with the real-space 2PCF; the convolved reference modes rebuild
+  the density by real-space quadrature and agree with `galaxy_clustering` only
+  to about a percent.
+- The residual dressing exists once. `dress_with_isotropic_residual` and
+  `isotropic_gaussian_pair_densities` are shared by the host-centre,
+  finite-profile and binned paths, replacing three hand-written copies of the
+  same eight formulas; `haloemu_bundle` uses `cosmology.halo_radius_from_omega_m`
+  instead of re-deriving R200c and re-hard-coding the critical density.
+- The DEGRACE HOD-galaxy validation is now explicit, in the paper and in
+  `docs/degrace_hod_velocity_validation.md`, that it cannot test the residual
+  velocity model: the mock is populated with the same zero-mean isotropic
+  Gaussian residual the theory assumes, so it validates the moment algebra
+  given that model, not the galaxy–halo velocity connection.
+
+### Performance
+
+- mcfit transforms take the whole `(N_M, N_M, N_r)` cube in one call instead of
+  `N_M**2` python-level calls, and the transform objects are cached per grid.
+  Bit-identical, ~4.6x on the transform itself.
+- `interp_along_last_logx` computes the bracketing search and weights once for
+  all rows rather than calling `np.interp` per row. Bit-identical (it uses
+  `np.interp`'s own arithmetic), 2-6x.
+- The finite-profile geometry — separations, rotation cosines, and the
+  interpolation bracket — is built once per radial chunk and offset kernel
+  instead of once per mass pair per field. `cs`/`sc` offsets depend on one mass
+  only, so their geometry is shared across every partner mass; all fields of a
+  pair share one gather. Convolved evaluations are ~2.6x faster.
+- The satellite delta-profile test is a precomputed mask rather than an
+  `np.allclose` over every k mode inside the innermost loop.
+- Profiled halo-excess transforms are cached on the `HaloModel`, so they
+  survive across HOD evaluations instead of being rebuilt for each call.
+- Host-centre residual dressing is computed once per mass chunk rather than
+  once per moment, and the duplicated whole-cube halo-moment validation between
+  `HaloModel` and the integrators is skipped.
+- `BinnedHaloModel._lambda_ss` skips separations beyond `2 R_h`, where the
+  convolution vanishes exactly, instead of evaluating the profile there.
+
+### Fixed
+
+- `BinnedHaloPairTables` no longer skips its bin-exchange symmetry check when a
+  table carries NaN outside `VALID` cells. `np.max` over a selection
+  containing NaN returns NaN and `NaN > tolerance` is `False`, so one NaN
+  disabled the check for the whole table — including for the pattern
+  `haloemu_bundle` produces, where wedge cells declare `xi_hh = -1` and leave
+  their moments NaN. Non-finite cells are now dropped from the comparison
+  instead of disabling it.
+- `BinnedHaloInputs` rejects a `cumulative_n` that returns non-finite values on
+  the mass-bin edges, which previously made the `n_bin` consistency check pass
+  silently through the same NaN comparison.
+- Offset kernels are divided by their own resolved volume integral rather than
+  only checked against a tolerance. A kernel resolving to 0.996 previously
+  carried that 0.4% straight into the pair density and every moment built on
+  it; the correction applied is reported through
+  `assumptions['offset_kernel_normalization_correction']`.
+- `BinnedHaloModel._lambda_ss` takes its polar integral in the pair separation
+  rather than in `mu`. The integrand `u(|x - r|)` diverges as `1/d` whenever a
+  shell radius approaches the separation, and Gauss-Legendre converges slowly
+  through that integrable singularity; in `d`, split at the kinks where the
+  limits switch branch, the same quadrature is exact for a piecewise-polynomial
+  profile. A uniform sphere now reproduces the analytic sphere-lens volume to
+  machine precision at 16 nodes, against 3% error at 48 nodes before.
+- The NIG log-density no longer subtracts two terms of order
+  `zeta = 9 / (3*gamma2 - 4*gamma1**2)` to get an O(1) result, which lost
+  precision exactly as the moments approached Gaussian. The difference is
+  written as a square over a sum of positive terms, which is exact at any
+  `zeta`. Separately, `scipy.special.kve` returns NaN above an argument of
+  ~1.1e9 — reached by any near-Gaussian bin — so the large-argument expansion,
+  exact to double precision above 1e6, is used there. `nig_pdf` previously
+  raised outright on those bins.
+- `NFWProfile.u_r` no longer divides by zero at `r = 0` and discards the
+  result; the reciprocal is evaluated only inside the support.
+- The finite-profile offset quadrature closes its final partial cell at the
+  compact-support edge. Truncating at the last node below the support radius
+  left an O(h) error set by node placement, so refining `transform_r` did not
+  reliably reduce it — a 512-point grid could be worse than a 256-point one,
+  and the normalization gate's own advice to refine could therefore fail. The
+  gate and the pair quadrature now share one rule
+  (`profile_geometry.close_compact_support`), so the kernel that is validated
+  is the kernel that is integrated. A compact support extending past the
+  offset grid now raises a specific error instead of being truncated.
 
 ### Performance
 

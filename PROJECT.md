@@ -47,10 +47,14 @@ binned multipoles---then freeze and circulate the v0.2 release candidate.
   decomposition, mass resolution, and host-centre versus finite-profile
   geometry; record the small-scale validity range.
 - [x] Consolidate the dirty worktree into reviewable release commits.
+- [x] Act on the independent review: validation-gate fixes, the offset-kernel
+  and `lambda_ss` quadrature corrections, NIG conditioning, the shared residual
+  algebra, the `annyun.velocity` split, and the coverage/diagnostic API.
 - [ ] Run the complete fast and slow test suites, benchmarks, formatting/type
-  checks, examples, and manuscript build. `pytest` currently reports 217/218
-  passing; `test_bundle_structure_coverage_and_provenance` expects a coverage
-  floor of `r_min = 3.0` Mpc/h but the haloemu tables start at 3.3175 Mpc/h.
+  checks, examples, and manuscript build. `pytest` reports 247/248 passing and
+  the manuscript builds; `test_bundle_structure_coverage_and_provenance`
+  expects a coverage floor of `r_min = 3.0` Mpc/h but the haloemu tables start
+  at 3.3175 Mpc/h, so the assertion hard-codes an artifact-dependent value.
 - [ ] Circulate the MNRAS draft, confirm authorship and acknowledgements, add
   public code/data links, and connect the observable-level validation to the
   paper.

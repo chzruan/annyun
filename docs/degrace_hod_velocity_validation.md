@@ -152,3 +152,34 @@ The detailed cell table and populated catalogues remain reproducible ignored
 caches. Change a CLI parameter or pass `--overwrite-cache` to regenerate them;
 cache signatures include the source catalogue metadata, grids, HOD, profile,
 velocity bias, sampling controls, and random seeds.
+
+## What this test does and does not constrain
+
+The mock galaxies are populated by `populate_hod` with a zero-mean, isotropic
+Gaussian residual at a mass-independent `sigma_vir`, which is exactly the
+residual model `HaloModel.galaxy_velocity_moments` assumes. The mock and the
+theory therefore share the assumption under test.
+
+Consequently this comparison validates the *moment algebra* — HOD factorial-
+moment weighting, satellite-profile kernels, residual convolution, raw-moment
+accumulation, and the ordered-channel bookkeeping — **given** the residual
+model. It cannot detect a wrong model of satellite kinematics, and the
+one-halo term is where such an error would matter most, since it dominates the
+Fingers-of-God.
+
+What *is* tested independently: the conditional halo-centre moments entering
+the two-halo terms are measured from the DEGRACE catalogues themselves, so the
+halo sector is a genuine comparison, as is
+`docs/degrace_velocity_nig_validation.md` for the halo pairwise moments and the
+NIG closure. The untested piece is specifically the galaxy–halo velocity
+connection:
+
+- satellite residuals are independent between the two galaxies of a pair, so
+  the suppression expected for two satellites at small separation in a shared
+  potential is absent;
+- residuals are independent of radius within the host, so there is no
+  `sigma(r|M)`;
+- residuals are isotropic and uncorrelated with infall.
+
+Constraining these needs satellite velocities from subhaloes or particles
+rather than from an HOD mock built on the same prescription.

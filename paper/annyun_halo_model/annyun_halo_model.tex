@@ -1202,7 +1202,19 @@ The baseline assumptions remain restrictive.  Residual velocities are
 zero-mean, isotropic, Gaussian and independent of halo velocity, environment
 and other residuals.  Gaussianity is needed for the fourth-order coefficients;
 anisotropic or infall-correlated satellite motions would also change the
-second-order transform.  The HOD depends only on mass, profiles are spherical,
+second-order transform.  It should be stated plainly that the galaxy
+comparison of Section~\ref{subsec:validation_setup} does not test these
+residual assumptions: the mock galaxies are populated with the same zero-mean,
+isotropic Gaussian residual, at the same mass-independent $\sigma_{\rm vir}$,
+that the analytical model assumes.  That comparison therefore validates the
+moment algebra --- factorial-moment weighting, residual convolution,
+raw-moment accumulation and geometrical rotation --- \emph{given} the residual
+model, rather than the residual model itself.  The conditional halo-centre
+moments entering the two-halo terms are measured directly from the
+catalogues, so the halo sector is tested independently; the galaxy--halo
+velocity connection is not.  Testing it requires satellite kinematics taken
+from subhaloes or particles rather than from an HOD mock built on the same
+prescription.  The HOD depends only on mass, profiles are spherical,
 and the finite-profile fourth-order rotation assumes isotropy in the
 two-dimensional transverse plane.  Assembly bias, velocity dependence on
 environment, baryon-modified profiles and non-spherical halo structure are not
