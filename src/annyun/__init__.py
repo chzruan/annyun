@@ -61,6 +61,7 @@ from .haloemu_bundle import (
 )
 from .populate import populate_hod
 from ._consistency import annyun_ingredients_from_halocat
+from .cosmology import validate_flat_lcdm
 from . import cosmology, concentration, kernels, ft, grids
 
 __all__ = [
@@ -121,4 +122,5 @@ __all__ = [
     "kernels",
     "ft",
     "grids",
+    "validate_flat_lcdm",
 ]

@@ -1,10 +1,62 @@
-"""Cosmology utilities in h-units (comoving Mpc/h, M_sun/h)."""
+"""Cosmology utilities in h-units (comoving Mpc/h, M_sun/h).
+
+Everything here assumes a flat cosmology of matter plus a cosmological
+constant: ``E(z)^2 = Om0 (1+z)^3 + (1 - Om0)``, with a hard-coded present-day
+critical density. That is an assumption about the caller's cosmology, not just
+about this module, so :func:`validate_flat_lcdm` checks it at the points where
+a cosmology object enters the package rather than letting a mismatch propagate
+silently into every halo radius and every critical density.
+"""
 
 import numpy as np
 
 # Critical density today in (M_sun/h) / (Mpc/h)^3.
 # h-independent in h-units.
 RHO_CRIT_0 = 2.77536627e11
+
+_VALIDATION_REDSHIFTS = (0.0, 0.5, 1.0, 2.0, 5.0)
+
+
+def validate_flat_lcdm(cosmo, *, rtol=1e-6):
+    """Raise unless ``cosmo`` matches the flat matter + Lambda ``E(z)`` used here.
+
+    Rather than enumerate the ways a cosmology can differ -- radiation, massive
+    neutrinos, curvature, a non-trivial dark-energy equation of state -- this
+    compares the assumed ``E(z)`` against the object's own ``efunc`` over a
+    spread of redshifts. Any of those shows up as a mismatch, and nothing else
+    has to be anticipated.
+
+    A cosmology without an ``efunc`` (a duck-typed object carrying only
+    ``Om0``) is accepted: there is nothing to disagree with.
+
+    Raises
+    ------
+    ValueError
+        If the two disagree by more than ``rtol`` at any tested redshift.
+    """
+    efunc = getattr(cosmo, "efunc", None)
+    if efunc is None:
+        return
+    z = np.asarray(_VALIDATION_REDSHIFTS, dtype=float)
+    assumed = np.sqrt(_e_squared(cosmo.Om0, z))
+    try:
+        actual = np.asarray(efunc(z), dtype=float)
+    except Exception:  # pragma: no cover - non-astropy duck types
+        return
+    if np.allclose(assumed, actual, rtol=rtol, atol=0.0):
+        return
+    worst = int(np.argmax(np.abs(assumed / actual - 1.0)))
+    raise ValueError(
+        "cosmology does not match the flat matter + Lambda E(z) this package "
+        f"assumes: at z = {z[worst]:g} it gives E = {actual[worst]:.8g} where "
+        f"Om0 (1+z)^3 + (1 - Om0) gives {assumed[worst]:.8g} "
+        f"(relative difference {abs(assumed[worst] / actual[worst] - 1.0):.3e}). "
+        "Radiation, massive neutrinos, curvature or a non-cosmological-constant "
+        "dark energy all do this. annyun's h-unit conventions and its "
+        "hard-coded critical density assume the simple model, so the mismatch "
+        "would otherwise pass silently into every halo radius and every "
+        "critical density. Pass a plain FlatLambdaCDM(H0, Om0)."
+    )
 
 
 def _e_squared(omega_m, z):

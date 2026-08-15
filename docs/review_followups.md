@@ -1,27 +1,23 @@
 # Review follow-ups
 
-Open items from the independent review of `annyun` at `d6cf956`. Of its 28
-findings, 23 are fixed and 3 are documented rather than fixed — those need new
-measurements or a scope decision, not an edit. `independent_review.md` is the
-complete findings record; `CHANGELOG.md` records what changed in the code.
+Follow-ups from the independent review of `annyun` at `d6cf956`. Of its 28
+findings, 25 are fixed and 3 are documented rather than fixed — those three
+need new measurements or a scope decision, not an edit. `independent_review.md`
+is the complete findings record; `CHANGELOG.md` records what changed in the
+code.
+
+**Nothing is left open.** This file is kept as the record of how the last two
+were decided, since both were behaviour changes rather than defects with an
+obvious repair.
 
 (An earlier version of this file said "twenty-two of the twenty-four". The
 review has 28 findings; 24 was the length of its triage table, which omitted
 four that were written up only in their own sections. The number left open was
 correspondingly understated.)
 
-**Two remain, and both need a decision before any code is written.** They are
-user-visible behaviour changes, not defects with an obvious repair, so the
-trade-off is written out here rather than chosen.
-
-The six unblocked items previously listed here — the silent edge clamps, the
-streaming truncation diagnostic, the `mu`-hemisphere symmetry, the
-unrepresentative benchmark, eager construction, and the Protocol signature
-gates — were implemented; see the "Resolved since" section at the end.
-
-Baseline: `pytest` reports **254/255 passing**. The single failure,
-`test_bundle_structure_coverage_and_provenance`, is listed under
-[Housekeeping](#housekeeping) — it is a stale assertion, not a regression.
+Baseline: `pytest` reports **260/262 passing**. Both failures are in
+`test_haloemu_bundle.py`, neither is a regression, and both are listed under
+[Housekeeping](#housekeeping).
 
 Verify anything here with:
 
@@ -31,67 +27,49 @@ micromamba run -n cosemu python -m pytest -q
 
 ---
 
-## Needs a decision first
+## Decisions taken
 
 ### P6 — `E(z)` is assumed, not asked for
 
-**Where** `src/annyun/cosmology.py:10` (`_e_squared`), used by `_E2`,
-`rho_crit_comoving`, `_delta_vir`, `halo_radius_from_omega_m`.
+**Chosen: validate and refuse**, over generalising to `cosmo.efunc(z)`.
 
-`_e_squared` hard-codes `Om0 (1+z)^3 + (1 - Om0)` while `halo_radius` accepts an
-astropy cosmology that can compute `efunc(z)` exactly. For a cosmology with
-`Tcmb0 != 0` or massive neutrinos the two disagree — silently, in every halo
-radius and every `rho_crit`. `rho_mean_comoving` has the matching issue, since
-astropy's `Om0` excludes neutrinos.
+The package's h-unit conventions and hard-coded `RHO_CRIT_0` already assume flat
+matter + Lambda, so validating makes an existing assumption explicit rather than
+adding a second one — and it keeps `halo_radius_from_omega_m`, which the
+emulator adapter needs since it holds only a raw theta vector, consistent with
+the cosmology-object path.
 
-**The decision.** Two incompatible directions:
+`cosmology.validate_flat_lcdm` compares the assumed `E(z)` against the object's
+own `efunc` across `z = 0, 0.5, 1, 2, 5` rather than enumerating attributes, so
+radiation, massive neutrinos, curvature and an evolving dark-energy equation of
+state are all caught without having to be anticipated. A duck-typed cosmology
+carrying only `Om0` is accepted; there is nothing to disagree with.
 
-1. **Validate and refuse.** Raise in `HaloModel.__init__` (and anywhere a
-   cosmology object enters) unless `Tcmb0 == 0` and `Onu0 == 0`. The package's
-   h-unit conventions and hard-coded `RHO_CRIT_0` already assume simple flat
-   LCDM, so this makes an existing assumption explicit rather than adding one.
-   Keeps `halo_radius_from_omega_m` — which the emulator adapter needs — exactly
-   consistent with the cosmology-object path.
-2. **Use `cosmo.efunc(z)` and `cosmo.Om(0)`.** More general, but then the
-   cosmology-object path and the `Omega_m`-only path stop agreeing, and
-   `haloemu_bundle` only ever has a raw theta vector. Would need the two paths
-   reconciled or documented as deliberately different.
+It runs where a cosmology enters the package — `HaloModel`, `BinnedHaloModel`,
+`populate_hod` — rather than in the low-level functions, which `_lambda_ss`
+calls often enough that a per-call `efunc` evaluation would cost real time.
 
-Recommendation: **(1)**. It is a smaller change, it removes a silent
-disagreement rather than papering over it, and it does not fork the two entry
-points. But it will raise for any user currently passing a cosmology with a
-non-zero CMB temperature, which is a user-visible break.
-
-**Verify** — add a test asserting the rejected cosmology raises with a message
-naming the offending attribute, and that a plain `FlatLambdaCDM(H0, Om0)` still
-works.
-
----
+**Cost:** breaking for anyone passing, say, `FlatLambdaCDM(H0, Om0,
+Tcmb0=2.725)`. Their halo radii and critical densities were already wrong; now
+they are told.
 
 ### P7 — `_safe_inv` turns an undefined quantity into a plausible number
 
-**Where** `src/annyun/kernels.py:20`, used by `xi_1h_cs`, `xi_1h_ss`,
-`xi_2h_cc`, `xi_2h_cross` and the `normalized_*` methods in `pair_kernels.py`.
+**Chosen: return NaN**, as recommended.
 
-```python
-def _safe_inv(x):
-    """Return 1/x but 0 where x == 0."""
-```
+The subtlety that made this more than a one-line change: leaving the total
+written as `f_c**2 * xi_2h_cc + 2 f_c f_s (...) + f_s**2 (...)` would propagate
+the NaN straight into `xi_gg`, because `0 * NaN` is NaN. A central-only sample
+— a perfectly well-defined configuration — would have lost its total.
 
-A satellite-free HOD therefore produces `xi_1h_ss = 0` rather than an error or
-NaN. That is indistinguishable from a genuinely zero correlation, and it is the
-only place in the package that resolves an undefined quantity to a
-plausible-looking value instead of NaN — everywhere else (`moments_from_densities`,
-`BinnedHaloModel.galaxy_clustering`) uses NaN for exactly this.
+The components are undefined; the total is not, since each enters weighted by
+the same vanishing density. `HaloModel._combine_components` applies the weight
+before reading the value and skips zero-weight terms entirely.
 
-**The decision.** Returning NaN is consistent with the rest of the package but
-changes output for central-only and satellite-free HODs, which are legitimate
-configurations several tests exercise. Raising is stricter still and would break
-them outright.
-
-Recommendation: **return NaN**, and let the caller's `valid` mask handle it as
-it already does elsewhere. Expect to update the central-only and satellite-only
-tests, which currently assert exact zeros.
+**Cost:** breaking for anyone reading the per-component fields of a central-only
+or satellite-free sample — `xi_1h_cs`, `xi_1h_ss`, `xi_2h_cs`, `xi_2h_ss` and
+their `P` counterparts are NaN there rather than 0. `xi_gg` and `P_gg` are
+unchanged. Two tests asserting the old zeros were updated.
 
 ---
 
@@ -142,6 +120,25 @@ the expectation from the artifact — `max(trust_r_min, xi_support[0])` — so i
 tracks the data instead of a snapshot of it.
 
 This has been failing since before the review and is unrelated to any of it.
+
+### The other failing test
+
+`test_bundle_to_annyun_to_liulu_nig_smoke[fRn1]` fails inside haloemu, not
+annyun:
+
+```
+ValueError: high-mass continuation is limited to log10M<=14 for this gravity
+  halobias/haloemu/properties/bias_cumulative/peak_emulator.py:135
+```
+
+The default `FINE_EDGES` reach `log10M = 14.2`, which the fRn1 emulator now
+refuses. This appeared partway through the review work without any annyun
+change — verified by running the same test at the preceding commit, where it
+fails identically — so it is an emulator-side constraint that tightened.
+
+Either cap `mass_edges` at 14.0 for fRn1 in the fixture, or take it up with
+haloemu if the continuation is expected to cover the fine grid. The LCDM
+parametrization of the same test still passes.
 
 ### Not a follow-up, but worth knowing
 

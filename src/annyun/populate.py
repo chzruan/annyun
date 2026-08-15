@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ._nfw_sampler import sample_nfw_radius
+from .cosmology import validate_flat_lcdm
 from .hod import HOD
 from .profiles import Profile
 
@@ -75,6 +76,7 @@ def populate_hod(
         raise TypeError("hod must be an annyun.HOD instance")
     if not isinstance(profile, Profile):
         raise TypeError("profile must be an annyun.Profile instance")
+    validate_flat_lcdm(cosmo)
 
     if rng is None:
         rng = np.random.default_rng()

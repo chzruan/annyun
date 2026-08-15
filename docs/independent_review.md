@@ -5,11 +5,10 @@ performance — performed against commit `d6cf956`, followed by the work that
 acted on it. This is the complete findings record; `review_followups.md` holds
 only what is still open, for a working session to pick up.
 
-**28 findings: 23 fixed, 3 documented rather than fixed, 2 awaiting a
-decision.** Fixes are in `b1521b3..207bfe2`; `CHANGELOG.md` records what
-changed in the code. Tests went from 218 to 255, with 254 passing throughout
-(the one failure is pre-existing and is covered under
-[Housekeeping](#housekeeping)).
+**28 findings: 25 fixed, 3 documented rather than fixed.** Fixes are in
+`b1521b3..HEAD`; `CHANGELOG.md` records what
+changed in the code. Tests went from 218 to 262. Two fail, neither from this
+work: see [Housekeeping](#housekeeping).
 
 Evidence classes used below:
 
@@ -66,7 +65,7 @@ asserted and hoped for.
 | **A1** | Physics algebra duplicated across two model paths | High | Fixed |
 | **P4** | `host_center` + `fourier` mixes two profile conventions | Med | Warns |
 | **P5** | "Closure by construction" holds to 1%, not exactly, in convolved modes | Med | Documented |
-| **P6** | `E(z)` re-implemented instead of using the supplied cosmology | Med | **Open** |
+| **P6** | `E(z)` re-implemented instead of using the supplied cosmology | Med | Fixed |
 | **N2** | Offset kernel validated but never renormalized | Med | Fixed |
 | **N3** | `_lambda_ss` integrates through an integrable singularity | Med | Fixed |
 | **N4** | NIG density loses precision in the near-Gaussian limit | Med | Fixed |
@@ -77,7 +76,7 @@ asserted and hoped for.
 | **F7** | `binned._lambda_ss`: 832-iteration Python loop | Med | Fixed |
 | **A2** | `velocity_moments.py` spans five concerns | Med | Fixed |
 | **P2** | HOD realizability enforced in the mock, not in the theory | Low | Fixed |
-| **P7** | `_safe_inv` turns a zero number density into silent zeros | Low | **Open** |
+| **P7** | `_safe_inv` turns a zero number density into silent zeros | Low | Fixed |
 | **N6** | Streaming `y`-truncation undiagnosed | Low | Fixed |
 | **N7** | No mass-quadrature convergence diagnostic on the point-grid path | Low | Fixed |
 | **F2** | Interpolation weights recomputed for every row | Low | Fixed |
@@ -271,27 +270,50 @@ changelog.
 
 ### P6 — `E(z)` is assumed, not asked for
 
-*Med · read · **Open — needs a decision***
+*Med · read · **Fixed***
 
 `cosmology._e_squared` hard-codes `Om0(1+z)³ + (1−Om0)` while `halo_radius`
 accepts an astropy cosmology that can compute `efunc(z)` exactly. For a
 cosmology with `Tcmb0 != 0` or massive neutrinos the two disagree silently, in
 every halo radius and every `rho_crit`.
 
-Validating (raise unless `Tcmb0 == 0` and `Onu0 == 0`) versus generalising to
-`cosmo.efunc` are incompatible directions, and both are user-visible.
-See `review_followups.md` for the trade-off and a recommendation.
+**Resolved by validating rather than generalising.** The package's h-unit
+conventions and hard-coded `RHO_CRIT_0` already assume flat matter + Lambda, so
+this makes an existing assumption explicit instead of adding a second, and it
+keeps `halo_radius_from_omega_m` — which the emulator adapter needs, holding
+only a raw theta vector — consistent with the cosmology-object path.
+
+`validate_flat_lcdm` compares the assumed `E(z)` against the object's own
+`efunc` across `z = 0, 0.5, 1, 2, 5` rather than enumerating attributes, so
+radiation, massive neutrinos, curvature and an evolving dark-energy equation of
+state are caught without being anticipated. It runs where a cosmology enters
+the package, not in the low-level functions, which `_lambda_ss` calls often
+enough for a per-call `efunc` to cost real time.
+
+**Breaking** for anyone passing e.g. `FlatLambdaCDM(H0, Om0, Tcmb0=2.725)`,
+whose halo radii were already wrong without saying so.
 
 ### P7 — `_safe_inv` turns an undefined quantity into a plausible number
 
-*Low · read · **Open — needs a decision***
+*Low · read · **Fixed***
 
-`kernels._safe_inv` returns `0` for `1/0`, so a satellite-free HOD produces
+`kernels._safe_inv` returned `0` for `1/0`, so a satellite-free HOD produced
 `xi_1h_ss = 0` rather than NaN — indistinguishable from a genuinely zero
-correlation, and the only place in the package that resolves an undefined
-quantity to a plausible-looking value. Changing it alters output for
-central-only and satellite-free HODs, which several tests exercise.
-See `review_followups.md`.
+correlation, and the only place in the package that resolved an undefined
+quantity to a plausible-looking value.
+
+**Resolved: it returns NaN.** The change was not the one-liner it looks like.
+Leaving the total written as
+`f_c² xi_2h_cc + 2 f_c f_s (…) + f_s² (…)` would have propagated the NaN into
+`xi_gg` itself, because `0 * NaN` is NaN — so a central-only sample, a
+perfectly well-defined configuration, would have lost its total. The components
+are undefined; the total is not, since each enters weighted by the same
+vanishing density. `_combine_components` applies the weight before reading the
+value and skips zero-weight terms.
+
+**Breaking** for anyone reading the per-component fields of a central-only or
+satellite-free sample: those are NaN there rather than 0. `xi_gg` and `P_gg`
+are unchanged. Two tests asserting the old zeros were updated.
 
 ---
 
@@ -628,14 +650,20 @@ And two places the review itself was wrong:
 
 ## Housekeeping
 
-### The one failing test
+### Failing tests
 
 `tests/test_haloemu_bundle.py:85` asserts `inputs.coverage.r_min ==
 pytest.approx(3.0)`, but `coverage.r_min` is
 `max(trust_r_min, xi_support[0])` and the haloemu `xi_mm` support begins at
 3.3175 Mpc/h. The code is right; the test hard-codes an artifact-dependent
 number instead of deriving it. Failing since before the review, and unrelated to
-it. Fix recorded in `review_followups.md`.
+it.
+
+`test_bundle_to_annyun_to_liulu_nig_smoke[fRn1]` fails inside haloemu —
+`high-mass continuation is limited to log10M<=14 for this gravity` — because
+the default mass edges reach 14.2. It appeared partway through this work with
+no annyun change involved, verified by running it at the preceding commit where
+it fails identically. Both fixes are recorded in `review_followups.md`.
 
 ### Formatting and type checks
 
@@ -649,8 +677,8 @@ because none are configured: no `ruff`, `black`, `mypy` or `flake8` section in
 ## How this was verified
 
 The full suite was run at **every commit**, not only at the tip — 223 → 240 →
-255 tests as each brings its own, 254 passing throughout with only the
-pre-existing `test_haloemu_bundle` failure. That is what caught the broken
+262 tests as each brings its own, with only `test_haloemu_bundle` failures
+throughout, none of them from this work. That is what caught the broken
 intermediate commit above; an import check alone did not.
 
 Findings marked *reproduced* or *measured* were confirmed by running code in the

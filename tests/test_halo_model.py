@@ -214,11 +214,17 @@ def test_galaxy_clustering_all_centrals_limit(small_inputs):
     res = hm.galaxy_clustering(hod)
     assert res.f_s == 0.0
     assert res.f_c == 1.0
-    np.testing.assert_array_equal(res.xi_1h_cs, np.zeros_like(res.xi_1h_cs))
-    np.testing.assert_array_equal(res.xi_1h_ss, np.zeros_like(res.xi_1h_ss))
-    np.testing.assert_array_equal(res.xi_2h_cs, np.zeros_like(res.xi_2h_cs))
-    np.testing.assert_array_equal(res.xi_2h_ss, np.zeros_like(res.xi_2h_ss))
+    # With no satellites these components are 0/0 -- undefined, not null. The
+    # total is still exact, because each enters weighted by the same vanishing
+    # density.
+    for name in ("xi_1h_cs", "xi_1h_ss", "xi_2h_cs", "xi_2h_ss"):
+        assert np.all(np.isnan(getattr(res, name))), name
+    for name in ("P_1h_cs", "P_1h_ss", "P_2h_cs", "P_2h_ss"):
+        assert np.all(np.isnan(getattr(res, name))), name
+    assert np.all(np.isfinite(res.xi_gg))
+    assert np.all(np.isfinite(res.P_gg))
     np.testing.assert_allclose(res.xi_gg, res.xi_2h_cc, rtol=1e-12)
+    np.testing.assert_allclose(res.P_gg, res.P_2h_cc, rtol=1e-12)
 
 
 def test_linear_bias_limit_large_r(cosmo):
@@ -416,3 +422,29 @@ def test_provider_with_the_wrong_signature_is_named(small_inputs):
             sigma_c_sq=np.zeros(small_inputs["logM"].size),
             sigma_s_sq=np.ones(small_inputs["logM"].size),
         )
+
+
+def test_empty_sample_totals_stay_defined(small_inputs):
+    """Every component is undefined; the totals are still exactly zero.
+
+    With no galaxies at all each component is 0/0, but each also enters the
+    total weighted by the same vanishing density, so the weight must be applied
+    before the value is read.
+    """
+    from annyun.hod import HOD
+
+    class Empty(HOD):
+        def N_c(self, logM):
+            return np.zeros_like(np.asarray(logM, dtype=float))
+
+        def N_s(self, logM):
+            return np.zeros_like(np.asarray(logM, dtype=float))
+
+    hm = HaloModel(profile=NFWProfile(), **small_inputs)
+    res = hm.galaxy_clustering(Empty())
+
+    assert res.n_g == 0.0
+    assert res.f_c == 0.0 and res.f_s == 0.0
+    assert np.all(np.isnan(res.xi_2h_cc))
+    np.testing.assert_array_equal(res.xi_gg, np.zeros_like(res.xi_gg))
+    np.testing.assert_array_equal(res.P_gg, np.zeros_like(res.P_gg))

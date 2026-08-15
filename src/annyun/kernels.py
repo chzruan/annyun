@@ -18,8 +18,20 @@ import numpy as np
 
 
 def _safe_inv(x):
-    """Return 1/x but 0 where x == 0."""
-    return np.where(x == 0, 0.0, 1.0 / np.where(x == 0, 1.0, x))
+    """Return 1/x, or NaN where x == 0.
+
+    A component normalized by a vanishing tracer density is undefined, not
+    zero: ``0/0`` is not a correlation function of zero, and reporting it as
+    one is indistinguishable from a real null result. NaN matches how
+    ``moments_from_densities`` and ``BinnedHaloModel.galaxy_clustering``
+    already report bins they cannot define.
+
+    The *total* stays well defined, because such a component enters weighted by
+    the same vanishing density. Callers that combine components must therefore
+    apply the weight before reading the value; see
+    ``HaloModel.galaxy_clustering``.
+    """
+    return np.where(x == 0, np.nan, 1.0 / np.where(x == 0, 1.0, x))
 
 
 def _one_halo_cs_mass_weight(dn_dlogM, NcNs, u_s_r):

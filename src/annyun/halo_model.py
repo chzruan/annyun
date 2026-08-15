@@ -12,6 +12,7 @@ from .ft import (
     pk2xi_along_axis,
     paired_k_from_r,
 )
+from .cosmology import validate_flat_lcdm
 from .grids import validate_grids
 from .hod import HOD
 from .profiles import Profile
@@ -32,6 +33,27 @@ from .velocity import (
     validate_evaluated_halo_moments,
     _validate_pair_factor_input,
 )
+
+
+def _combine_components(*terms):
+    """Sum weighted components, skipping any whose weight is exactly zero.
+
+    A component normalized by a vanishing tracer density is NaN rather than
+    zero, because ``0/0`` is undefined (see ``kernels._safe_inv``). Its
+    contribution to the total is nonetheless exactly zero — there are no such
+    pairs — so the weight decides whether the value is read at all. Writing the
+    sum directly would let an undefined component poison a total that is
+    perfectly well defined.
+    """
+    total = None
+    for weight, component in terms:
+        if weight == 0.0:
+            continue
+        contribution = weight * component
+        total = contribution if total is None else total + contribution
+    if total is None:
+        return np.zeros_like(terms[0][1])
+    return total
 
 
 class HaloModel:
@@ -66,6 +88,7 @@ class HaloModel:
         self, *, cosmo, z, logM, dn_dlogM, r, xi_hh, profile, k=None,
         transform_r=None, transform_xi_hh=None, two_halo_profile="point",
     ):
+        validate_flat_lcdm(cosmo)
         validate_grids(logM=logM, r=r, k=k)
         logM = np.asarray(logM, dtype=float)
         dn_dlogM = np.asarray(dn_dlogM, dtype=float)
@@ -413,15 +436,15 @@ class HaloModel:
         P_1ss = self._regrid_k(P_1ss)
         P_2cc = self._regrid_k(P_2cc)
 
-        xi_gg = (
-            f_c ** 2 * xi_2cc
-            + 2.0 * f_c * f_s * (xi_1cs + xi_2cs)
-            + f_s ** 2 * (xi_1ss + xi_2ss)
+        xi_gg = _combine_components(
+            (f_c ** 2, xi_2cc),
+            (2.0 * f_c * f_s, xi_1cs + xi_2cs),
+            (f_s ** 2, xi_1ss + xi_2ss),
         )
-        P_gg = (
-            f_c ** 2 * P_2cc
-            + 2.0 * f_c * f_s * (P_1cs + P_2cs)
-            + f_s ** 2 * (P_1ss + P_2ss)
+        P_gg = _combine_components(
+            (f_c ** 2, P_2cc),
+            (2.0 * f_c * f_s, P_1cs + P_2cs),
+            (f_s ** 2, P_1ss + P_2ss),
         )
 
         return ClusteringResult(

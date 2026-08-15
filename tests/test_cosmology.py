@@ -51,3 +51,76 @@ def test_halo_radius_vir_z0_bryan_norman(cosmo):
 def test_halo_radius_unknown_def_raises(cosmo):
     with pytest.raises(ValueError, match="halo_def"):
         halo_radius(1e13, z=0.0, cosmo=cosmo, halo_def="500c")
+
+
+# --------------------------------------------------------------------- #
+# the flat matter + Lambda assumption is checked, not assumed
+# --------------------------------------------------------------------- #
+
+def test_validate_flat_lcdm_accepts_the_assumed_model(cosmo):
+    from annyun.cosmology import validate_flat_lcdm
+
+    validate_flat_lcdm(cosmo)
+
+
+@pytest.mark.parametrize(
+    "name, build",
+    [
+        (
+            "radiation",
+            lambda: FlatLambdaCDM(H0=70, Om0=0.3, Tcmb0=2.725),
+        ),
+        (
+            "curvature",
+            lambda: __import__("astropy.cosmology", fromlist=["LambdaCDM"]).LambdaCDM(
+                H0=70, Om0=0.3, Ode0=0.6
+            ),
+        ),
+        (
+            "evolving dark energy",
+            lambda: __import__("astropy.cosmology", fromlist=["w0waCDM"]).w0waCDM(
+                H0=70, Om0=0.3, Ode0=0.7, w0=-0.9, wa=0.1
+            ),
+        ),
+    ],
+)
+def test_validate_flat_lcdm_rejects_a_mismatched_ez(name, build):
+    """Comparing against the object's own efunc catches every way it can differ.
+
+    Enumerating attributes would have to anticipate each of these; comparing
+    E(z) does not.
+    """
+    from annyun.cosmology import validate_flat_lcdm
+
+    with pytest.raises(ValueError, match="does not match the flat matter"):
+        validate_flat_lcdm(build())
+
+
+def test_validate_flat_lcdm_accepts_an_object_without_efunc():
+    """A duck-typed cosmology carrying only Om0 has nothing to disagree with."""
+    from annyun.cosmology import validate_flat_lcdm
+
+    class OnlyOm0:
+        Om0 = 0.3
+
+    validate_flat_lcdm(OnlyOm0())
+
+
+def test_halo_model_rejects_a_mismatched_cosmology(cosmo):
+    from astropy.cosmology import LambdaCDM
+    from annyun.halo_model import HaloModel
+    from annyun.profiles import NFWProfile
+
+    logM = np.linspace(12.0, 14.0, 4)
+    r = np.logspace(-1.0, 1.0, 16)
+    xi = np.zeros((logM.size, logM.size, r.size))
+    with pytest.raises(ValueError, match="does not match the flat matter"):
+        HaloModel(
+            cosmo=LambdaCDM(H0=70, Om0=0.3, Ode0=0.6),
+            z=0.0,
+            logM=logM,
+            dn_dlogM=np.ones(logM.size),
+            r=r,
+            xi_hh=xi,
+            profile=NFWProfile(),
+        )

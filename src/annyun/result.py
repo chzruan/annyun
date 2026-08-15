@@ -23,6 +23,15 @@ class MassResolutionSensitivity:
 
 @dataclass(frozen=True)
 class ClusteringResult:
+    """Galaxy clustering totals and their per-component decomposition.
+
+    A component normalized by a vanishing tracer density is ``NaN``, not zero:
+    for a central-only sample there are no satellite pairs to correlate, so
+    ``xi_1h_cs``, ``xi_1h_ss``, ``xi_2h_cs`` and ``xi_2h_ss`` are undefined
+    rather than null. The totals ``xi_gg`` and ``P_gg`` remain well defined,
+    because such a component enters weighted by that same vanishing density.
+    """
+
     r: np.ndarray
     k: np.ndarray
 

@@ -70,6 +70,7 @@ from typing import Literal, Mapping, Protocol, runtime_checkable
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from .cosmology import validate_flat_lcdm
 from .hod import HOD
 from .velocity import (
     GalaxyVelocityDispersions,
@@ -673,6 +674,8 @@ class BinnedHaloModel:
             )
         if self.profile is not None and self.cosmo is None:
             raise ValueError("cosmo is required whenever a profile is supplied")
+        if self.cosmo is not None:
+            validate_flat_lcdm(self.cosmo)
 
     def _preflight_radial_support(self) -> None:
         if not bool(np.any(self.r_valid)):

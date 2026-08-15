@@ -32,13 +32,20 @@ def test_xi_1h_cs_one_mass_bin_limit():
     np.testing.assert_allclose(out, expected)
 
 
-def test_xi_1h_cs_zero_n_c_returns_zeros():
+def test_xi_1h_cs_zero_n_c_is_undefined_not_zero():
+    """Normalizing by a vanishing tracer density gives 0/0, which is NaN.
+
+    Reporting it as zero is indistinguishable from a real null correlation.
+    The total stays well defined because such a component enters weighted by
+    the same vanishing density -- see the all-centrals limit in
+    ``test_halo_model.py``.
+    """
     logM = np.array([12.0, 13.0, 14.0])
     dn = np.array([1.0, 1.0, 1.0])
     NcNs = np.array([0.5, 1.0, 1.5])
     u_s_r = np.ones((3, 4))
     out = xi_1h_cs(logM, dn, NcNs, u_s_r, n_c=0.0, n_s=0.5)
-    np.testing.assert_array_equal(out, np.zeros(4))
+    assert np.all(np.isnan(out))
 
 
 def test_xi_1h_ss_matches_hand_computation():

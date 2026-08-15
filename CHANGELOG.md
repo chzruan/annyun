@@ -136,6 +136,27 @@
   makes no convergence claim. The `r`-grid span the streaming quadrature
   demands is now documented next to `y_max` and `n_y` rather than only in an
   exception.
+- A cosmology whose `E(z)` does not match the flat matter + Lambda form this
+  package assumes is now refused at the point it enters (`HaloModel`,
+  `BinnedHaloModel`, `populate_hod`) rather than used silently. Instead of
+  enumerating the ways a cosmology can differ, `cosmology.validate_flat_lcdm`
+  compares the assumed `E(z)` against the object's own `efunc` over a spread of
+  redshifts, so radiation, massive neutrinos, curvature and a non-trivial
+  dark-energy equation of state are all caught without being anticipated. A
+  cosmology carrying only `Om0` is accepted -- there is nothing to disagree
+  with. **Breaking** for anyone passing, say, `FlatLambdaCDM(H0, Om0,
+  Tcmb0=2.725)`, whose halo radii and critical densities were previously wrong
+  without saying so.
+- `kernels._safe_inv` returns NaN rather than 0 where the tracer density
+  vanishes. A component normalized by a vanishing density is undefined, and
+  reporting `0/0` as zero is indistinguishable from a real null correlation --
+  the only place in the package that resolved an undefined quantity to a
+  plausible-looking number. **Breaking** for anyone reading the per-component
+  fields of a central-only or satellite-free sample: `xi_1h_cs`, `xi_1h_ss`,
+  `xi_2h_cs`, `xi_2h_ss` and their `P` counterparts are now NaN there. The
+  totals `xi_gg` and `P_gg` are unchanged, because each component enters
+  weighted by the same vanishing density and that weight is now applied before
+  the value is read.
 - Providers whose `evaluate` has the wrong signature are named. A
   `runtime_checkable` Protocol only checks that the method exists, so such a
   provider used to clear `isinstance` and fail several frames deeper with an

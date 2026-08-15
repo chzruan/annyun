@@ -50,15 +50,16 @@ binned multipoles---then freeze and circulate the v0.2 release candidate.
 - [x] Act on the independent review: validation-gate fixes, the offset-kernel
   and `lambda_ss` quadrature corrections, NIG conditioning, the shared residual
   algebra, the `annyun.velocity` split, and the coverage/diagnostic API.
-- [ ] Work through `docs/review_followups.md`: the two findings left open, both
-  of which (the cosmology E(z) assumption and the `_safe_inv` convention) need
-  a decision before any code is written. `docs/independent_review.md` is the
-  full findings record behind it.
+- [x] Work through the independent review: all 28 findings are closed, the last
+  two by explicit decision (validate the cosmology rather than generalise E(z);
+  report an undefined density as NaN). `docs/independent_review.md` is the full
+  findings record, `docs/review_followups.md` how the decisions went.
 - [ ] Run the complete fast and slow test suites, benchmarks, formatting/type
-  checks, examples, and manuscript build. `pytest` reports 247/248 passing and
-  the manuscript builds; `test_bundle_structure_coverage_and_provenance`
-  expects a coverage floor of `r_min = 3.0` Mpc/h but the haloemu tables start
-  at 3.3175 Mpc/h, so the assertion hard-codes an artifact-dependent value.
+  checks, examples, and manuscript build. `pytest` reports 260/262 passing, the
+  manuscript builds, and the examples and benchmarks run. Both failures are in
+  `test_haloemu_bundle.py` and neither is a regression — see the Housekeeping
+  section of `docs/review_followups.md`. Formatting and type checks cannot be
+  run until a tool is configured; none is.
 - [ ] Circulate the MNRAS draft, confirm authorship and acknowledgements, add
   public code/data links, and connect the observable-level validation to the
   paper.
