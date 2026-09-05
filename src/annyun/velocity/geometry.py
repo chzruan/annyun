@@ -36,6 +36,7 @@ from ._algebra import (
     _as_1d_grid,
     _as_field,
     _validate_pair_factor_input,
+    central_to_raw_moments,
     dress_with_isotropic_residual,
 )
 from .contracts import (
@@ -833,4 +834,279 @@ def convolved_two_halo_velocity_moments(
             dispersions.sigma_s_sq,
             dispersions.sigma_s_sq,
         ),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Binned (mass-cell) finite-profile two-halo velocity moments
+# --------------------------------------------------------------------------- #
+
+_BINNED_CENTRAL_NAMES = ("m10", "c20", "c02") + _HIGHER_CENTRAL_NAMES
+
+
+def _fill_inward(values: FloatArray, valid: NDArray[np.bool_], log_r: FloatArray) -> FloatArray:
+    """Replace non-VALID cells of one ``(B, B, N_r)`` table by the nearest VALID value along ``r``.
+
+    The filled values are only ever multiplied by a pair factor that is exactly
+    zero on those nodes; between the last non-VALID and the first VALID node the
+    linear interpolation of the pair factor ramps from zero, and this fill keeps
+    the moment finite there instead of leaking NaN into the quadrature.
+    """
+    out = np.array(values, dtype=float, copy=True)
+    n1, n2, _ = out.shape
+    for a in range(n1):
+        for b in range(a, n1):
+            ok = valid[a, b]
+            if not np.any(ok):
+                out[a, b] = 0.0
+            elif not np.all(ok):
+                out[a, b] = np.interp(log_r, log_r[ok], out[a, b, ok])
+            out[b, a] = out[a, b]
+    return out
+
+
+def convolved_binned_two_halo_channel(
+    *,
+    name: str,
+    r: FloatArray,
+    pair_factor: FloatArray,
+    valid: NDArray[np.bool_],
+    halo_moments: HaloPairMoments,
+    weight_1: FloatArray,
+    weight_2: FloatArray,
+    sigma_1_sq: FloatArray,
+    sigma_2_sq: FloatArray,
+    offset_kernels: _IsotropicSatelliteOffsetKernels,
+    tolerance: float,
+    mu_order: int = 16,
+    radius_chunk_size: int = 8,
+    assumptions: Mapping[str, object] | None = None,
+) -> PairwiseVelocityMoments:
+    """Finite-profile two-halo channel on mass-binned tables through fourth order.
+
+    The binned analogue of :func:`convolved_two_halo_velocity_moments`: for
+    every mass cell ``(a, b)`` the host-centre pair factor ``1 + xi_ab`` and
+    the residual-dressed raw moments, tabulated on ``r`` itself, are read at
+    the host separation ``R = |r - y|`` over the isotropic satellite-offset
+    kernel of the cell, the axisymmetric moment tensors are rotated from the
+    ``R_hat`` frame into the ``r_hat`` frame, and everything is summed with
+    the ordered channel weights ``weight_1[a] weight_2[b]``.
+
+    ``pair_factor`` must already be zero on every non-VALID cell (the binned
+    model's joint-support convention), so the convolved pair density and the
+    moment densities share one support: the channel moments are the ratio
+    ``J / D`` over the contributing host pairs, exactly as in the host-centre
+    contraction, only now at the right separation. Non-VALID moment entries
+    are filled inward with the nearest VALID value before interpolation; they
+    multiply a zero pair factor.
+
+    Output nodes whose required host separation ``r + y_max`` exceeds the
+    tabulated range keep the host-centre contraction (the finite-offset
+    correction there is of relative order ``(y_max / r)**2``); their number is
+    reported as ``"host_center_tail_nodes"``. Extend ``r`` past the science
+    range by ``2 R_h,max`` to avoid it.
+    """
+    tolerance = float(tolerance)
+    if not np.isfinite(tolerance) or tolerance < 0.0:
+        raise ValueError("tolerance must be finite and non-negative")
+    if name not in {"cs", "sc", "ss"}:
+        raise ValueError("finite-profile binned channels are cs, sc, or ss")
+    r = _as_1d_grid("r", r)
+    n_mass = int(weight_1.size)
+    shape = (n_mass, n_mass, r.size)
+    pair_factor = _as_field("pair_factor", pair_factor, shape)
+    if np.any(pair_factor < -tolerance * max(1.0, float(np.max(np.abs(pair_factor))))):
+        raise ValueError("pair_factor must be non-negative")
+    valid = np.asarray(valid, dtype=bool)
+    if valid.shape != shape:
+        raise ValueError(f"valid has shape {valid.shape}; expected {shape}")
+    if np.any(pair_factor[~valid] != 0.0):
+        raise ValueError("pair_factor must vanish on non-VALID cells (joint support)")
+    if not halo_moments.has_higher_order:
+        raise ValueError(
+            "the binned finite-profile geometry rotates rank-three and rank-four "
+            "tensors and requires all of c30, c12, c40, c22, c04"
+        )
+    if offset_kernels.n_mass != n_mass:
+        raise ValueError("offset kernels use an incompatible mass grid")
+    mu_order = int(mu_order)
+    radius_chunk_size = int(radius_chunk_size)
+    if mu_order < 2:
+        raise ValueError("mu_order must be at least 2")
+    if radius_chunk_size <= 0:
+        raise ValueError("radius_chunk_size must be positive")
+    weight_1 = _as_field("weight_1", weight_1, (n_mass,))
+    weight_2 = _as_field("weight_2", weight_2, (n_mass,))
+    sigma_1_sq = _as_field("sigma_1_sq", sigma_1_sq, (n_mass,))
+    sigma_2_sq = _as_field("sigma_2_sq", sigma_2_sq, (n_mass,))
+    log_r = np.log(r)
+    with np.errstate(invalid="ignore"):
+        central = {
+            field_name: _fill_inward(
+                np.asarray(getattr(halo_moments, field_name), dtype=float), valid, log_r
+            )
+            for field_name in _BINNED_CENTRAL_NAMES
+        }
+    residual = sigma_1_sq[:, None, None] + sigma_2_sq[None, :, None]
+    raw = dress_with_isotropic_residual(central, residual)
+    raw_names = ("m10", "m20", "m02") + _HIGHER_RAW_NAMES
+    raw_tables = {raw_name: getattr(raw, raw_name) for raw_name in raw_names}
+    # The residual-dressed *central* moments are what is interpolated onto the
+    # lattice (the point-grid convolved mode's convention); they are converted
+    # to raw moments there, then rotated. The pair factor rides along as the
+    # first row of the stack.
+    dressed_central = {
+        "m10": central["m10"],
+        "c20": central["c20"] + residual,
+        "c02": central["c02"] + residual,
+        "c30": central["c30"],
+        "c12": central["c12"],
+        "c40": central["c40"] + 6.0 * residual * central["c20"] + 3.0 * residual**2,
+        "c22": central["c22"] + residual * (central["c20"] + central["c02"]) + residual**2,
+        "c04": central["c04"] + 6.0 * residual * central["c02"] + 3.0 * residual**2,
+    }
+    mu_y, mu_weights = np.polynomial.legendre.leggauss(mu_order)
+    # Which output nodes can be convolved with the tabulated range?
+    y_max_all = max(
+        (
+            offset_kernels.maximum_offset(name, a, b)
+            for a in range(n_mass)
+            for b in range(n_mass)
+            if weight_1[a] > 0.0 and weight_2[b] > 0.0
+        ),
+        default=0.0,
+    )
+    convolvable = r + y_max_all <= float(r[-1]) * (1.0 + 1e-12)
+    r_conv = r[convolvable]
+    totals = {"D": np.zeros(r.size)}
+    totals.update({f"J{raw_name[1:]}": np.zeros(r.size) for raw_name in raw_names})
+    # host-centre contraction everywhere first; convolvable nodes are overwritten
+    weight = weight_1[:, None, None] * weight_2[None, :, None] * pair_factor
+    totals["D"][:] = np.einsum("abr->r", weight)
+    for raw_name in raw_names:
+        totals[f"J{raw_name[1:]}"][:] = np.einsum("abr,abr->r", weight, raw_tables[raw_name])
+
+    def integrate(geometry: _OffsetPairGeometry, values: FloatArray) -> FloatArray:
+        return _integrate_offset_field(
+            values,
+            mu_weights=mu_weights,
+            radial_measure=geometry.radial_measure,
+            active_y=geometry.active_y,
+        )
+
+    def accumulate(geometry: _OffsetPairGeometry, radius: slice, rows: list[tuple[int, int, float]]) -> None:
+        """Integrate a set of cells sharing one geometry; rows = (a, b, weight)."""
+        stack = np.stack(
+            [pair_factor[a, b] for a, b, _ in rows]
+            + [dressed_central[name][a, b] for a, b, _ in rows for name in _BINNED_CENTRAL_NAMES]
+        )
+        interpolated = geometry.interpolate(stack)
+        n_rows = len(rows)
+        factors = np.where(geometry.inside[None], interpolated[:n_rows], 0.0)
+        np.maximum(factors, 0.0, out=factors)
+        fields = interpolated[n_rows:].reshape(
+            n_rows, len(_BINNED_CENTRAL_NAMES), *factors.shape[1:]
+        )
+        for index, (a, b, cell_weight) in enumerate(rows):
+            factor = factors[index]
+            rotated = _rotate_axisymmetric_raw_moments(
+                central_to_raw_moments(**dict(zip(_BINNED_CENTRAL_NAMES, fields[index]))),
+                geometry.gamma,
+                tolerance=tolerance,
+            )
+            partial = np.flatnonzero(convolvable)[radius]
+            totals["D"][partial] += cell_weight * integrate(geometry, factor)
+            for raw_name in raw_names:
+                totals[f"J{raw_name[1:]}"][partial] += cell_weight * integrate(
+                    geometry, factor * getattr(rotated, raw_name)
+                )
+
+    if r_conv.size:
+        log_source = log_r
+        if name in {"cs", "sc"}:
+            # the offset belongs to the satellite side; its kernel is shared by
+            # every partner mass, so one geometry serves a whole column
+            satellite_axis = 1 if name == "cs" else 0
+            for satellite in range(n_mass):
+                if (weight_2 if satellite_axis == 1 else weight_1)[satellite] == 0.0:
+                    continue
+                kernel_y = offset_kernels.radial_kernel(name, *((0, satellite) if satellite_axis == 1 else (satellite, 0)))
+                if kernel_y is None:
+                    continue  # delta profile: host-centre values already in place
+                maximum_y = offset_kernels.maximum_offset(name, *((0, satellite) if satellite_axis == 1 else (satellite, 0)))
+                partners = [
+                    m for m in range(n_mass)
+                    if (weight_1 if satellite_axis == 1 else weight_2)[m] > 0.0
+                ]
+                rows = [
+                    ((m, satellite, weight_1[m] * weight_2[satellite]) if satellite_axis == 1
+                     else (satellite, m, weight_1[satellite] * weight_2[m]))
+                    for m in partners
+                ]
+                for start in range(0, r_conv.size, radius_chunk_size):
+                    radius = slice(start, min(start + radius_chunk_size, r_conv.size))
+                    geometry = _build_offset_pair_geometry(
+                        r=r_conv[radius], y=offset_kernels.y, kernel_y=kernel_y, maximum_y=maximum_y,
+                        mu_y=mu_y, source_r=r, log_source_r=log_source, tolerance=tolerance,
+                        context=f"{name} offset geometry (satellite bin {satellite})",
+                    )
+                    # remove the host-centre values of these cells on the convolved nodes
+                    if start == 0:
+                        for a, b, cell_weight in rows:
+                            totals["D"][convolvable] -= cell_weight * pair_factor[a, b][convolvable]
+                            for raw_name in raw_names:
+                                totals[f"J{raw_name[1:]}"][convolvable] -= cell_weight * (pair_factor[a, b] * raw_tables[raw_name][a, b])[convolvable]
+                    accumulate(geometry, radius, rows)
+        else:
+            # ss: kernel, pair factor and tables are all symmetric under
+            # a <-> b, so each unordered cell pair is integrated once with the
+            # ordered multiplicity (weight_1 == weight_2 for ss).
+            active = [m for m in range(n_mass) if weight_1[m] > 0.0 and weight_2[m] > 0.0]
+            for i, a in enumerate(active):
+                for b in active[i:]:
+                    kernel_y = offset_kernels.radial_kernel("ss", a, b)
+                    if kernel_y is None:
+                        continue
+                    maximum_y = offset_kernels.maximum_offset("ss", a, b)
+                    multiplicity = 1.0 if a == b else 2.0
+                    rows = [(a, b, multiplicity * weight_1[a] * weight_2[b])]
+                    for start in range(0, r_conv.size, radius_chunk_size):
+                        radius = slice(start, min(start + radius_chunk_size, r_conv.size))
+                        geometry = _build_offset_pair_geometry(
+                            r=r_conv[radius], y=offset_kernels.y, kernel_y=kernel_y, maximum_y=maximum_y,
+                            mu_y=mu_y, source_r=r, log_source_r=log_source, tolerance=tolerance,
+                            context=f"ss offset geometry ({a}, {b})",
+                        )
+                        if start == 0:
+                            cell_weight = rows[0][2]
+                            totals["D"][convolvable] -= cell_weight * pair_factor[a, b][convolvable]
+                            for raw_name in raw_names:
+                                totals[f"J{raw_name[1:]}"][convolvable] -= cell_weight * (pair_factor[a, b] * raw_tables[raw_name][a, b])[convolvable]
+                        accumulate(geometry, radius, rows)
+    metadata = {
+        "profile_geometry": "convolved_fourth_order",
+        "satellite_profiles": "finite_offset_convolution",
+        "offset_azimuth": "analytic",
+        "offset_mu_quadrature": f"gauss_legendre_{mu_order}",
+        "offset_y_quadrature": "trapezoid_on_offset_grid",
+        "residual_model": "independent_isotropic_gaussian",
+        "maximum_moment_order": 4,
+        "transverse_plane_closure": "E[vt1^2 vt2^2] = m04 / 3",
+        "moment_support": "joint (pair factor zero on non-VALID cells; moments filled inward for the ramp)",
+        "host_center_tail_nodes": int(np.count_nonzero(~convolvable)),
+        "host_center_tail_from_mpc_h": (float(r[~convolvable][0]) if np.any(~convolvable) else None),
+    }
+    if assumptions is not None:
+        metadata.update(assumptions)
+    return moments_from_densities(
+        totals["D"],
+        totals["J10"],
+        totals["J20"],
+        totals["J02"],
+        **{key: totals[key] for key in ("J30", "J12", "J40", "J22", "J04")},
+        tolerance=tolerance,
+        r=r,
+        pair_channel=name,
+        halo_term="2h",
+        assumptions=metadata,
     )

@@ -70,6 +70,7 @@ from .contracts import (
     validate_evaluated_halo_moments,
 )
 from .geometry import (
+    convolved_binned_two_halo_channel,
     _build_offset_pair_geometry,
     _delta_offset_pair_fields,
     _halo_moment_fields,

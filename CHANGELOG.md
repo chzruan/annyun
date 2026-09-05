@@ -4,6 +4,29 @@
 
 ### Added
 
+- `BinnedHaloModel(profile_geometry="convolved_fourth_order")`: finite
+  satellite-offset geometry for the binned two-halo `cs`, `sc` and `ss`
+  velocity moments.  The legacy `"host_center"` contraction (still the
+  default) reads every cell's pair factor and moments at the galaxy
+  separation; the new mode reads them at the host separation `|r - y|`
+  over the bin's occupation-averaged satellite-profile offset kernel and
+  rotates the rank-1..4 moment tensors from the host-pair axis into the
+  galaxy-separation frame (`annyun.velocity.convolved_binned_two_halo_channel`,
+  the binned analogue of the point-grid `convolved_fourth_order` mode, on
+  the same offset geometry and rotation algebra).  `cc` and the one-halo
+  term are unchanged; `sc` is the exact mirror of `cs`.  Motivation: on the
+  DEGRACE max-14.5 HOD catalogues the host-centre contraction matches the
+  two-halo satellite-channel moments binned by host separation to 0.5 per
+  cent but under-predicts the ones binned by galaxy separation by
+  `c02` +4/+1.3/+0.3 per cent and `c04` +26/+9/+4 per cent at 2-3.5/3.5-5/5-10
+  Mpc/h, exactly the Stage-B deficits of the halo streaming model there;
+  the finite-offset convolution of the measured host-centred statistics
+  reproduces the galaxy-separation statistics within the 10-box noise.
+  `BinnedHaloModel.satellite_offset_kernels()` exposes the kernels so a
+  caller convolving the pair density on its own uses identical ones.
+  Output nodes with `r + 2 R_h,max` beyond the tabulated range keep the
+  host-centre values and are counted in the result assumptions.
+
 - A typed binned Haloemu -> Annyun contract (`annyun.binned`): explicit mass
   edges, per-bin abundance, bin-pair `xi_hh` and all eight conditional
   velocity moments, per-cell VALID/EXCLUDED/MISSING/TRIMMED statuses, units,
