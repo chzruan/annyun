@@ -598,6 +598,18 @@ class BinnedHaloModel:
     geometry_mu_order, geometry_radius_chunk_size : int
         Gauss-Legendre order of the offset polar angle and the number of
         output radii per geometry chunk (memory bound).
+    geometry_method : {"operator", "lattice"}
+        How the convolved satellite channels are evaluated.  ``"operator"``
+        (default) uses the factorised grid-only quadrature operator of
+        :mod:`annyun.velocity._binned_offset_operator` -- the same sums as
+        the reference, associated differently, cached across models sharing
+        the ``r`` and offset grids; ``"lattice"`` is the reference evaluation
+        on the full ``(r, y, mu)`` lattice (slow; for verification).
+    geometry_operator_cache : bool
+        Reuse the cached grid operator across models (``"operator"`` only).
+    geometry_kernel_batch_size : int
+        Offset kernels contracted per batch by the operator evaluation
+        (bounds its dense intermediate; ``"operator"`` only).
     geometry_normalization_tolerance, geometry_negative_kernel_tolerance : float
         Kernel gates, as in ``HaloModel.galaxy_velocity_moments``.
 
@@ -631,6 +643,9 @@ class BinnedHaloModel:
         geometry_radius_chunk_size: int = 8,
         geometry_normalization_tolerance: float = 5e-3,
         geometry_negative_kernel_tolerance: float = 1e-7,
+        geometry_method: Literal["operator", "lattice"] = "operator",
+        geometry_operator_cache: bool = True,
+        geometry_kernel_batch_size: int = 8,
     ) -> None:
         if not isinstance(inputs, BinnedHaloInputs):
             raise TypeError("inputs must be a BinnedHaloInputs instance")
@@ -652,6 +667,13 @@ class BinnedHaloModel:
         self.geometry_radius_chunk_size = int(geometry_radius_chunk_size)
         self.geometry_normalization_tolerance = float(geometry_normalization_tolerance)
         self.geometry_negative_kernel_tolerance = float(geometry_negative_kernel_tolerance)
+        if geometry_method not in {"operator", "lattice"}:
+            raise ValueError("geometry_method must be 'operator' or 'lattice'")
+        self.geometry_method = geometry_method
+        self.geometry_operator_cache = bool(geometry_operator_cache)
+        self.geometry_kernel_batch_size = int(geometry_kernel_batch_size)
+        if self.geometry_kernel_batch_size <= 0:
+            raise ValueError("geometry_kernel_batch_size must be positive")
         self._offset_kernels_cache: _IsotropicSatelliteOffsetKernels | None = None
         if occupation_weighting not in {"cumulative-quadrature", "cell-constant"}:
             raise ValueError(
@@ -1097,6 +1119,9 @@ class BinnedHaloModel:
                 tolerance=self.tolerance,
                 mu_order=self.geometry_mu_order,
                 radius_chunk_size=self.geometry_radius_chunk_size,
+                method=self.geometry_method,
+                operator_cache=self.geometry_operator_cache,
+                kernel_batch_size=self.geometry_kernel_batch_size,
                 assumptions=self._assumptions(),
             )
         # Symmetric tables, symmetric kernels and swapped weights make ``sc``
@@ -1569,6 +1594,9 @@ class BinnedHaloModel:
             geometry_radius_chunk_size=self.geometry_radius_chunk_size,
             geometry_normalization_tolerance=self.geometry_normalization_tolerance,
             geometry_negative_kernel_tolerance=self.geometry_negative_kernel_tolerance,
+            geometry_method=self.geometry_method,
+            geometry_operator_cache=self.geometry_operator_cache,
+            geometry_kernel_batch_size=self.geometry_kernel_batch_size,
         )
         fine = self.galaxy_velocity_moments()
         coarse = coarse_model.galaxy_velocity_moments()

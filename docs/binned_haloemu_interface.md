@@ -105,7 +105,23 @@ This is `annyun.velocity.convolved_binned_two_halo_channel`.  Properties:
   Mpc/h) and must integrate to unity within
   `geometry_normalization_tolerance`; `satellite_offset_kernels()` exposes
   them so that a caller convolving the pair density separately (Freyja's
-  xi-only density route) uses identical kernels.
+  xi-only density route) uses identical kernels;
+- `geometry_method="operator"` (default) evaluates the convolution through
+  a grid-only sparse quadrature operator (`annyun.velocity.
+  _binned_offset_operator`): the interpolation in `log R` and the `mu`
+  quadrature are factored out of the per-cell work as polynomial weights
+  on the source intervals, the rotation is applied after the `mu` sum and
+  the residual after the integral, so a production evaluation of `cs` and
+  `ss` takes seconds; the operator (~240 MB at production resolution) is
+  cached in the process across models, HOD rows and cosmologies that share
+  the `r` and offset grids (`geometry_operator_cache`;
+  `annyun.velocity.clear_offset_quadrature_operator_cache()`).
+  `geometry_method="lattice"` is the reference evaluation on the full
+  `(r, y, mu)` lattice, identical to roundoff and two to three orders of
+  magnitude slower; keep it for verification.  What depends on the HOD in
+  this geometry: the channel weights, the per-bin kernels (occupation
+  averaging within each bin over the 64-node quadrature) and the joint
+  support; the operator and the per-cell polynomial coefficients do not.
 
 ## Failure policies
 

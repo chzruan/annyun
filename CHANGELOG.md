@@ -27,6 +27,27 @@
   Output nodes with `r + 2 R_h,max` beyond the tabulated range keep the
   host-centre values and are counted in the result assumptions.
 
+- Factorised evaluation of the binned satellite-offset convolution
+  (`annyun.velocity._binned_offset_operator`; `BinnedHaloModel(
+  geometry_method="operator")` and `convolved_binned_two_halo_channel(
+  method="operator")`, both the default).  On every source interval the
+  piecewise-linear interpolants make each lattice product `F(R) m_k(R)` a
+  polynomial of degree <= 5 in the local coordinate, and the rotation
+  coefficients are polynomials in `gamma`, so the `mu` quadrature and the
+  interpolation collapse into one sparse operator that depends on the
+  `r` and offset grids only (28 weight arrays sharing one index structure,
+  ~1e6 nonzeros at production resolution, ~240 MB, cached across models
+  and cosmologies sharing the grids).  Per evaluation only the kernel
+  weights (one trapezoid vector per kernel) and the per-cell polynomial
+  coefficients are formed; the isotropic residual, which commutes with the
+  rotation, is applied after the integral.  Same lattice points, same
+  weights, same products, reassociated sums: agrees with the reference
+  `"lattice"` evaluation (kept, for verification) to roundoff (<= 2e-15 in
+  D and J on synthetic tables, <= 1.5e-12 in the production central
+  moments), at ~2-3 s per channel instead of minutes at production
+  resolution.  The result assumptions record which evaluation produced
+  them (`offset_evaluation`).
+
 - A typed binned Haloemu -> Annyun contract (`annyun.binned`): explicit mass
   edges, per-bin abundance, bin-pair `xi_hh` and all eight conditional
   velocity moments, per-cell VALID/EXCLUDED/MISSING/TRIMMED statuses, units,

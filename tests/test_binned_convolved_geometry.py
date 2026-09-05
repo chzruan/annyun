@@ -8,6 +8,13 @@ not depend on any particular kernel: the delta-profile limit, the rotation
 invariants (velocity-space traces), the mirror symmetry of ``cs``/``sc``, the
 ``cc`` channel and the one-halo term being untouched, the large-separation
 limit, and the bookkeeping of nodes that cannot be convolved.
+
+Two evaluations exist: the reference ``"lattice"`` path (interpolate, rotate
+and integrate every cell on the full ``(r, y, mu)`` lattice) and the
+production ``"operator"`` path (the same sums through the grid-only sparse
+quadrature operator, ``annyun.velocity._binned_offset_operator``).  The
+kernel-independent tests run on both; the last block pins the two to each
+other at roundoff.
 """
 
 import numpy as np
@@ -26,8 +33,15 @@ from annyun import (
 )
 from annyun.profile_geometry import close_compact_support
 from annyun.profiles import Profile
+from annyun.velocity import (
+    clear_offset_quadrature_operator_cache,
+    offset_quadrature_operator_cache_info,
+)
+from annyun.velocity import _binned_offset_operator as offset_operator
 
 MOMENTS = ("m10", "c20", "c02", "c30", "c12", "c40", "c22", "c04")
+DENSITIES = ("D", "J10", "J20", "J02", "J30", "J12", "J40", "J22", "J04")
+METHODS = ("operator", "lattice")
 
 
 class ExponentialCumulative:
@@ -144,10 +158,13 @@ def make_model(inputs, profile, geometry, **kwargs):
     )
 
 
-def test_delta_profile_reproduces_the_host_centre_contraction_exactly():
+@pytest.mark.parametrize("method", METHODS)
+def test_delta_profile_reproduces_the_host_centre_contraction_exactly(method):
     inputs = make_inputs()
     host = make_model(inputs, DeltaProfile(), "host_center").galaxy_velocity_moments()
-    conv = make_model(inputs, DeltaProfile(), "convolved_fourth_order").galaxy_velocity_moments()
+    conv = make_model(
+        inputs, DeltaProfile(), "convolved_fourth_order", geometry_method=method
+    ).galaxy_velocity_moments()
     for name in ("cc", "cs", "sc", "ss"):
         a, b = host.two_halo.channel(name), conv.two_halo.channel(name)
         for field in ("D", "J10", "J20", "J02", "J30", "J12", "J40", "J22", "J04"):
@@ -202,11 +219,14 @@ def test_rotation_invariants_hold_for_constant_tables():
         np.testing.assert_allclose(b.m10[far], a.m10[far], rtol=2e-3)
 
 
-def test_unconvolvable_tail_nodes_keep_the_host_centre_values_and_are_reported():
+@pytest.mark.parametrize("method", METHODS)
+def test_unconvolvable_tail_nodes_keep_the_host_centre_values_and_are_reported(method):
     r = np.geomspace(0.6, 30.0, 24)
     inputs = make_inputs(B=3, r=r)
     host = make_model(inputs, UniformSphere(1.0), "host_center").galaxy_velocity_moments()
-    conv = make_model(inputs, UniformSphere(1.0), "convolved_fourth_order").galaxy_velocity_moments()
+    conv = make_model(
+        inputs, UniformSphere(1.0), "convolved_fourth_order", geometry_method=method
+    ).galaxy_velocity_moments()
     cs = conv.two_halo.cs
     tail = int(cs.assumptions["host_center_tail_nodes"])
     assert tail == int(np.count_nonzero(r + 1.0 > r[-1] * (1 + 1e-12)))
@@ -218,12 +238,15 @@ def test_unconvolvable_tail_nodes_keep_the_host_centre_values_and_are_reported()
     assert ss_tail == int(np.count_nonzero(r + 2.0 > r[-1] * (1 + 1e-12)))
 
 
-def test_excluded_host_pairs_still_yield_satellite_pairs_below_the_floor():
+@pytest.mark.parametrize("method", METHODS)
+def test_excluded_host_pairs_still_yield_satellite_pairs_below_the_floor(method):
     """Pairs of galaxies closer than the host exclusion floor exist only through offsets."""
     r = np.geomspace(0.3, 60.0, 36)
     inputs = make_inputs(B=3, r=r, exclusion_floor=1.0)
     host = make_model(inputs, UniformSphere(1.0), "host_center").galaxy_velocity_moments()
-    conv = make_model(inputs, UniformSphere(1.0), "convolved_fourth_order").galaxy_velocity_moments()
+    conv = make_model(
+        inputs, UniformSphere(1.0), "convolved_fourth_order", geometry_method=method
+    ).galaxy_velocity_moments()
     below = r < 1.0
     assert np.all(host.two_halo.cs.D[below] == 0.0)
     assert np.all(conv.two_halo.cs.D[below] > 0.0)
@@ -254,6 +277,12 @@ def test_requires_higher_order_tables_and_rejects_unknown_geometry():
     inputs = make_inputs()
     with pytest.raises(ValueError, match="profile_geometry must be"):
         make_model(inputs, UniformSphere(0.7), "convolved_second_order")
+    with pytest.raises(ValueError, match="geometry_method must be"):
+        make_model(inputs, UniformSphere(0.7), "convolved_fourth_order", geometry_method="fast")
+    with pytest.raises(ValueError, match="geometry_kernel_batch_size"):
+        make_model(
+            inputs, UniformSphere(0.7), "convolved_fourth_order", geometry_kernel_batch_size=0
+        )
     r = inputs.tables.r
     lower = BinnedHaloPairTables(
         r=r, xi_hh=inputs.tables.xi_hh, status=inputs.tables.status,
@@ -265,3 +294,162 @@ def test_requires_higher_order_tables_and_rejects_unknown_geometry():
     )
     with pytest.raises(ValueError, match="requires the complete"):
         make_model(second_order, UniformSphere(0.7), "convolved_fourth_order")
+
+
+# --------------------------------------------------------------------------- #
+# the factorised operator evaluation against the lattice reference
+# --------------------------------------------------------------------------- #
+
+
+def _channel_cases():
+    """Synthetic configurations that exercise every branch of the quadrature.
+
+    Off-grid closure nodes (a top-hat radius that is not an offset-grid node),
+    host separations below the source grid (``r`` starting below the halo
+    radius), an exclusion floor with its partial-support ramp, unequal bin
+    counts, and constant tables.
+    """
+    yield "default", make_inputs(B=4), UniformSphere(0.9)
+    yield "floor", make_inputs(B=3, r=np.geomspace(0.3, 60.0, 36), exclusion_floor=1.0), UniformSphere(1.0)
+    yield "constant", make_inputs(B=3, r=np.geomspace(0.6, 120.0, 40), constant=True), UniformSphere(1.2)
+    yield "five_bins", make_inputs(B=5, r=np.geomspace(0.4, 90.0, 33), exclusion_floor=0.7), UniformSphere(0.55)
+
+
+@pytest.mark.parametrize("label,inputs,profile", list(_channel_cases()), ids=lambda v: v if isinstance(v, str) else "")
+def test_operator_evaluation_matches_the_lattice_reference_to_roundoff(label, inputs, profile):
+    """Same lattice points, same weights, same products -- reassociated sums only."""
+    lattice = make_model(
+        inputs, profile, "convolved_fourth_order", geometry_method="lattice"
+    ).galaxy_velocity_moments()
+    operator = make_model(
+        inputs, profile, "convolved_fourth_order", geometry_method="operator"
+    ).galaxy_velocity_moments()
+    for name in ("cs", "sc", "ss"):
+        a, b = lattice.two_halo.channel(name), operator.two_halo.channel(name)
+        for field in DENSITIES:
+            x, y = getattr(a, field), getattr(b, field)
+            np.testing.assert_allclose(y, x, rtol=0.0, atol=1e-12 * np.max(np.abs(x)))
+        np.testing.assert_array_equal(b.valid, a.valid)
+        for moment in MOMENTS:
+            x, y = getattr(a, moment)[a.valid], getattr(b, moment)[a.valid]
+            np.testing.assert_allclose(y, x, rtol=1e-11, atol=1e-11 * np.max(np.abs(x)))
+        assert a.assumptions["offset_evaluation"] == "lattice"
+        assert b.assumptions["offset_evaluation"].startswith("factorised_operator")
+    # the combined result carries the same numbers
+    for moment in ("m10", "c02", "c04"):
+        x, y = getattr(lattice.total, moment), getattr(operator.total, moment)
+        ok = np.isfinite(x)
+        np.testing.assert_allclose(y[ok], x[ok], rtol=1e-11)
+
+
+def test_operator_rotation_table_reproduces_the_closed_form_rotation():
+    """The monomial rotation table is ``_rotate_axisymmetric_raw_moments`` expanded in gamma."""
+    from annyun.velocity import RawVelocityMoments
+    from annyun.velocity.geometry import _rotate_axisymmetric_raw_moments
+
+    rng = np.random.default_rng(7)
+    gamma = rng.uniform(-1.0, 1.0, size=64)
+    raw = {name: rng.normal(size=64) for name in ("m10", "m20", "m02", "m30", "m12", "m40", "m22", "m04")}
+    reference = _rotate_axisymmetric_raw_moments(RawVelocityMoments(**raw), gamma)
+    tensor = offset_operator.rotation_coefficient_tensor()
+    fields = np.stack([np.ones(64)] + [raw[name] for name in offset_operator.LATTICE_FIELDS[1:]])
+    powers = np.stack([gamma**j for j in range(tensor.shape[2])])
+    rotated = np.einsum("okj,kn,jn->on", tensor, fields, powers)
+    for o, out in enumerate(offset_operator.OUTPUT_DENSITIES[1:], start=1):
+        np.testing.assert_allclose(rotated[o], getattr(reference, "m" + out[1:]), rtol=1e-13, atol=1e-13)
+    np.testing.assert_array_equal(rotated[0], 1.0)  # D: the pair factor alone
+    # the velocity-space traces are gamma independent
+    trace2 = tensor[2] + 2.0 * tensor[3]
+    trace4 = tensor[6] + 4.0 * tensor[7] + 8.0 / 3.0 * tensor[8]
+    assert np.allclose(trace2[:, 1:], 0.0) and np.allclose(trace4[:, 1:], 0.0)
+
+
+def test_dressing_after_integration_matches_dressing_before_interpolation():
+    """The isotropic residual commutes with rotation and integration (used by the operator path)."""
+    from annyun.velocity import RawVelocityMoments, central_to_raw_moments, dress_with_isotropic_residual
+    from annyun.velocity.geometry import _rotate_axisymmetric_raw_moments
+
+    rng = np.random.default_rng(11)
+    gamma = rng.uniform(-1.0, 1.0, size=32)
+    central = {
+        "m10": rng.normal(size=32), "c20": rng.uniform(1, 2, 32), "c02": rng.uniform(1, 2, 32),
+        "c30": rng.normal(size=32), "c12": rng.normal(size=32),
+        "c40": rng.uniform(3, 6, 32), "c22": rng.uniform(1, 3, 32), "c04": rng.uniform(3, 6, 32),
+    }
+    residual = 0.7
+    before = _rotate_axisymmetric_raw_moments(dress_with_isotropic_residual(central, residual), gamma)
+    undressed = _rotate_axisymmetric_raw_moments(central_to_raw_moments(**central), gamma)
+    stacked = np.stack([np.ones(32)] + [getattr(undressed, "m" + n[1:]) for n in offset_operator.OUTPUT_DENSITIES[1:]], axis=-1)
+    after = offset_operator.dress_integrated_densities(stacked, np.full(32, residual))
+    for o, out in enumerate(offset_operator.OUTPUT_DENSITIES[1:], start=1):
+        np.testing.assert_allclose(after[:, o], getattr(before, "m" + out[1:]), rtol=1e-13, atol=1e-13)
+
+
+def test_operator_is_cached_across_models_and_can_be_bypassed():
+    clear_offset_quadrature_operator_cache()
+    assert offset_quadrature_operator_cache_info()["entries"] == 0
+    inputs = make_inputs(B=4)
+    first = make_model(inputs, UniformSphere(0.9), "convolved_fourth_order").galaxy_velocity_moments()
+    info = offset_quadrature_operator_cache_info()
+    assert info["entries"] == 1 and info["nbytes"] > 0
+    # a different HOD on the same grids reuses the operator
+    other = BinnedHaloModel(
+        inputs, ZhengHOD(logMcut=13.2, logM1=13.9, alpha=0.8, sigma=0.3),
+        cosmo=FlatLambdaCDM(H0=70.0, Om0=0.3), profile=UniformSphere(0.9),
+        dispersions=PerBinVelocityDispersions(sigma_c_sq=np.full(4, 30.0**2), sigma_s_sq=np.full(4, 250.0**2)),
+        support_occupancy_tolerance=np.inf, profile_geometry="convolved_fourth_order",
+        offset_grid=(1e-4, 50.0, 512),
+    ).galaxy_velocity_moments()
+    assert offset_quadrature_operator_cache_info()["entries"] == 1
+    assert not np.allclose(other.two_halo.cs.D, first.two_halo.cs.D)
+    # bypassing the cache gives the same numbers and leaves the cache alone
+    uncached = make_model(
+        inputs, UniformSphere(0.9), "convolved_fourth_order", geometry_operator_cache=False
+    ).galaxy_velocity_moments()
+    assert offset_quadrature_operator_cache_info()["entries"] == 1
+    np.testing.assert_array_equal(uncached.two_halo.cs.J02, first.two_halo.cs.J02)
+    # a larger kernel support on the same grids extends the cached operator in place
+    bigger = make_model(inputs, UniformSphere(1.5), "convolved_fourth_order").galaxy_velocity_moments()
+    assert offset_quadrature_operator_cache_info()["entries"] == 1
+    assert bigger.two_halo.cs.assumptions["host_center_tail_nodes"] >= first.two_halo.cs.assumptions["host_center_tail_nodes"]
+    clear_offset_quadrature_operator_cache()
+
+
+def test_kernel_batch_size_does_not_change_the_result():
+    inputs = make_inputs(B=4)
+    one = make_model(
+        inputs, UniformSphere(0.9), "convolved_fourth_order", geometry_kernel_batch_size=1
+    ).galaxy_velocity_moments()
+    many = make_model(
+        inputs, UniformSphere(0.9), "convolved_fourth_order", geometry_kernel_batch_size=64
+    ).galaxy_velocity_moments()
+    for name in ("cs", "ss"):
+        for field in DENSITIES:
+            np.testing.assert_allclose(
+                getattr(many.two_halo.channel(name), field), getattr(one.two_halo.channel(name), field), rtol=1e-14
+            )
+
+
+def test_cell_polynomials_reproduce_the_interpolated_lattice_products():
+    """On each source interval ``F * m_k`` is the polynomial the operator path uses."""
+    from annyun.velocity import central_to_raw_moments
+
+    rng = np.random.default_rng(3)
+    n_r = 9
+    F = rng.uniform(0.0, 3.0, size=(2, n_r))
+    central = {
+        "m10": rng.normal(size=(2, n_r)), "c20": rng.uniform(1, 2, (2, n_r)), "c02": rng.uniform(1, 2, (2, n_r)),
+        "c30": rng.normal(size=(2, n_r)), "c12": rng.normal(size=(2, n_r)),
+        "c40": rng.uniform(3, 6, (2, n_r)), "c22": rng.uniform(1, 3, (2, n_r)), "c04": rng.uniform(3, 6, (2, n_r)),
+    }
+    coefficients = offset_operator.cell_polynomials(F, central)
+    assert coefficients.shape == (2, n_r - 1, 6, len(offset_operator.LATTICE_FIELDS))
+    t = rng.uniform(0.0, 1.0, size=5)
+    powers = t[:, None] ** np.arange(6)[None, :]
+    for cell in range(2):
+        for n in range(n_r - 1):
+            lerp = lambda v: v[cell, n] + (v[cell, n + 1] - v[cell, n]) * t
+            raw = central_to_raw_moments(**{k: lerp(v) for k, v in central.items()})
+            expected = [lerp(F)] + [lerp(F) * getattr(raw, k) for k in offset_operator.LATTICE_FIELDS[1:]]
+            evaluated = powers @ coefficients[cell, n]  # (5, n_fields)
+            np.testing.assert_allclose(evaluated, np.stack(expected, axis=-1), rtol=1e-13, atol=1e-13)
