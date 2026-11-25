@@ -53,11 +53,26 @@ construction.  Physical exclusion (``EXCLUDED``) is an explicit declaration
 requiring ``|1 + xi_hh| <= exclusion_tolerance``; such cells contribute
 exactly zero pairs and their moments are never read.  ``MISSING`` and
 ``TRIMMED`` cells are handled by the ``unsupported_cells`` policy:
-``"mask-r"`` (default) marks every radial bin whose slab contains such cells
-as unsupported (reported through coverage; outputs are zero-density there),
-``"raise"`` fails loudly, and ``"drop-with-budget"`` drops the cells while
+``"drop-with-budget"`` (default since 2026-11-25) drops the cells while
 charging an explicit upper bound on the dropped pair-density fraction to the
-error budget.  NaNs are never silently converted to zero pairs.
+error budget, so that every radial bin keeps the sum over the cells that do
+have a value; ``"mask-r"`` (the default until then) marks every radial bin
+whose slab contains such cells as unsupported (reported through coverage;
+outputs are zero-density there); ``"raise"`` fails loudly.  NaNs are never
+silently converted to zero pairs: a dropped cell is counted in
+``error_budget().dropped_pair_fraction``.  A radial bin in which every cell
+is ``MISSING`` or ``TRIMMED`` has nothing to sum and stays unsupported under
+every policy.
+
+Why the default changed.  Halo-pair tables have a smallest separation that
+depends on the masses: a pair of light bins is tabulated down to, say,
+0.5 Mpc/h and a pair of massive bins only to 2.5 Mpc/h.  Under ``"mask-r"``
+one cell without a value blanked the whole radial bin, so the galaxy
+statistic stopped at the largest of these scales although nearly all of its
+pairs come from the lighter bins.  The sum over mass bins must reach the
+smallest of them.  Cells inside the minimum pair separation of their two
+bins should be declared ``EXCLUDED`` by the adapter (zero pairs, a physical
+statement); the drop policy is for the cells that are left without a value.
 """
 
 from __future__ import annotations
@@ -569,7 +584,9 @@ class BinnedHaloModel:
         Exact abundance-weighted bin means (requires ``cumulative_n``) or
         the tagged cell-constant midpoint approximation.
     unsupported_cells : {"mask-r", "raise", "drop-with-budget"}
-        Policy for MISSING/TRIMMED cells (module docstring).
+        Policy for MISSING/TRIMMED cells (module docstring).  Default
+        ``"drop-with-budget"``: no radial bin is lost because one cell has
+        no value; read ``error_budget().dropped_pair_fraction``.
 
     Raises
     ------
@@ -590,7 +607,7 @@ class BinnedHaloModel:
         occupation_weighting: Literal[
             "cumulative-quadrature", "cell-constant"
         ] = "cumulative-quadrature",
-        unsupported_cells: Literal["mask-r", "raise", "drop-with-budget"] = "mask-r",
+        unsupported_cells: Literal["mask-r", "raise", "drop-with-budget"] = "drop-with-budget",
         quadrature_points: int = 64,
         tolerance: float = 1e-12,
         support_occupancy_tolerance: float = 1e-3,
@@ -886,7 +903,9 @@ class BinnedHaloModel:
         elif self.unsupported_cells == "mask-r":
             r_valid = ~lost_in_slab
         else:  # drop-with-budget
-            r_valid = np.ones(xi.shape[2], dtype=bool)
+            # a radial bin in which EVERY cell is lost has nothing to sum: it
+            # stays unsupported (a fully trimmed slab is not a zero)
+            r_valid = ~np.all(is_lost, axis=(0, 1))
             w_c = self.inputs.n_bin * self.weights.W_c
             w_s = self.inputs.n_bin * self.weights.W_s
             for ir in np.nonzero(lost_in_slab)[0]:

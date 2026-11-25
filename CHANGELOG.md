@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+
+- `BinnedHaloModel(unsupported_cells=...)` now defaults to
+  `"drop-with-budget"` (was `"mask-r"`). Under the old default one bin pair
+  without a value blanked the whole radial bin, so a galaxy statistic
+  stopped at the largest of the bin pairs' smallest separations instead of
+  the smallest (found in the galaxy tests of the halobias repository,
+  2026-11-24/25). `"mask-r"` remains available. Read
+  `error_budget().dropped_pair_fraction` for what was dropped. Under
+  `"drop-with-budget"` a radial bin in which every cell is lost is now
+  reported unsupported (it used to come back supported with zero pairs).
+
 ### Added
 
 - A typed binned Haloemu -> Annyun contract (`annyun.binned`): explicit mass

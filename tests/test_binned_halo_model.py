@@ -316,8 +316,15 @@ def test_nan_inside_valid_cells_is_rejected():
 
 def test_missing_cells_mask_raise_and_drop_policies():
     inputs = synthetic_inputs(tables=_tables_with_cell(CellStatus.MISSING))
-    # default: the affected radial bin is masked and reported
-    model = unit_model(inputs)
+    # the default (since 2026-11-25) keeps the radial bin and charges the budget:
+    # a bin is not lost because one cell has no value
+    default = unit_model(inputs)
+    assert default.unsupported_cells == "drop-with-budget"
+    assert bool(np.all(default.r_valid))
+    assert default.error_budget().dropped_pair_fraction[2] > 0.0
+    assert default.galaxy_velocity_moments().total.valid[2]
+    # mask-r (the default until then): the affected radial bin is masked and reported
+    model = unit_model(inputs, unsupported_cells="mask-r")
     assert not model.r_valid[2] and bool(np.all(np.delete(model.r_valid, 2)))
     result = model.galaxy_velocity_moments()
     assert result.total.D[2] == 0.0 and not result.total.valid[2]

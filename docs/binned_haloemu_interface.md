@@ -80,11 +80,19 @@ not be quoted as convergence.
 - **EXCLUDED** is an explicit physical declaration: `|1 + xi_hh| ≤
   exclusion_tolerance` is required; the cell contributes exactly zero pairs
   and its moments are never read.
-- **MISSING / TRIMMED** (`unsupported_cells`): `"mask-r"` (default) marks
-  affected radial bins unsupported (`r_valid`, echoed in result assumptions
-  and `LiuluGalaxyIngredients.valid`); `"raise"` fails with counts;
-  `"drop-with-budget"` drops the cells and charges an explicit upper bound
-  to `error_budget().dropped_pair_fraction`.
+- **MISSING / TRIMMED** (`unsupported_cells`): `"drop-with-budget"` (default
+  since 2026-11-25) drops the cells and charges an explicit upper bound to
+  `error_budget().dropped_pair_fraction`, so that no radial bin is lost
+  because one bin pair has no value there; `"mask-r"` (the default until
+  then) marks affected radial bins unsupported (`r_valid`, echoed in result
+  assumptions and `LiuluGalaxyIngredients.valid`); `"raise"` fails with
+  counts.
+- **Summing over mass bins.** Each pair of mass bins has its own smallest
+  separation (for example 0.5 Mpc/h for light bins and 2.5 Mpc/h for massive
+  ones). The galaxy statistic must reach the smallest of them: a bin pair
+  inside its minimum separation holds no pairs. Adapters should declare
+  those cells `EXCLUDED`; whatever is left without a value is dropped under
+  the default policy and counted in the budget.
 - **Preflights**: HOD occupancy at the lower mass edge above
   `support_occupancy_tolerance` → error (opt out explicitly with `np.inf`
   for deliberately support-bounded samples such as the unit HOD); an empty
