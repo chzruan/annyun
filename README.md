@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/annyun_logo.png" alt="annyun logo" width="220">
+</p>
+
 # annyun
 
 Halo model + HOD for real-space galaxy clustering, pairwise galaxy velocity
@@ -24,7 +28,7 @@ cosmo = FlatLambdaCDM(H0=70, Om0=0.3)
 # All M-dependent ingredients share one logM grid.
 logM = np.linspace(11.5, 15.0, 25)
 dn_dlogM = ...   # shape (N_M,)        — your HMF, (Mpc/h)^-3
-r = np.logspace(-1, 1.8, 256)
+r = np.logspace(-1, 2.3, 256)   # to ~200 Mpc/h: the streaming model below needs r beyond y_max = 120
 xi_hh = ...      # shape (N_M, N_M, N_r) — your halo–halo 2PCF
 
 profile = NFWProfile(c_model="duffy08", halo_def="200m")
@@ -190,6 +194,25 @@ repository on 2026-12-04: `analysis/annyun_degrace_validation_20261204_v1/`.
 annyun itself depends on neither halocat, Haloemu nor pycorr.
 `populate_hod` can draw mock galaxy catalogues from halo catalogues.
 
+## Binned halo inputs
+
+`BinnedHaloModel` applies an HOD to halo statistics given as mass-bin averages
+rather than on a mass grid (`BinnedHaloInputs`): the abundance of each mass
+bin, optionally the cumulative mass function n(>M) for exact occupation
+weighting, and `xi_hh` plus the pairwise velocity moments (`m10`, `c20`,
+`c02`, optionally `c30` to `c04`) for each pair of mass bins. It returns
+`n_c`, `n_s`, `n_g`, `xi_gg(r)` and the galaxy pairwise velocity moments
+(`number_densities`, `galaxy_clustering`, `galaxy_velocity_moments`), the
+inputs of Liulu's streaming model (`liulu_ingredients`), an error budget for
+averaging within the mass bins and for cells without values
+(`error_budget`), and a test with coarser bins (`coarsening_sensitivity`).
+Cells without values are dropped by default and the dropped pair fraction is
+reported (`unsupported_cells="drop-with-budget"`). With
+`profile_geometry="convolved_fourth_order"` the two-halo satellite velocity
+moments are averaged over the satellite positions inside their haloes. The
+input contract, the cell statuses and the validation are described in
+[`docs/binned_haloemu_interface.md`](docs/binned_haloemu_interface.md).
+
 ## Concepts
 
 - One `HaloModel` instance is bound to **one redshift, one cosmology, one logM grid**.
@@ -205,12 +228,15 @@ annyun itself depends on neither halocat, Haloemu nor pycorr.
 
 ## Status
 
-v0.2 development line — halo-model/HOD clustering, HOD mock-population
+v0.2 development line — halo-model/HOD clustering on a mass grid
+(`HaloModel`) and in mass bins (`BinnedHaloModel`), HOD mock-population
 utilities, galaxy velocity moments through fourth order, and NIG streaming.
 
 ## Reference
 
-See `docs/superpowers/specs/2026-05-21-annyun-design.md` for the original
-clustering design, `docs/galaxy_velocity_moments_spec.md` for the velocity
+The original clustering design (2026-05-21) was removed from the tree on
+2026-08-15; read it with
+`git show 80cbd43^:docs/superpowers/specs/2026-05-21-annyun-design.md`.
+See `docs/galaxy_velocity_moments_spec.md` for the velocity
 contract, and [Ruan et al. (2026)](https://arxiv.org/html/2603.10179v1) for the
 halo streaming model.

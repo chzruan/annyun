@@ -8,9 +8,14 @@ diagnostic path fed only by point-sampled measurements.
 
 ## Ownership boundaries
 
-- **Haloemu** emulates and publishes: cumulative `n(>log10 M)` (`hmf`),
-  bin-pair `xi_hh` (exact-bin route), and the eight conditional pairwise
-  velocity moments on `FINE_EDGES` (`vel_binned`), with manifest provenance.
+- **Haloemu** (halobias) emulates halo statistics. This contract was first
+  fed by its bin-pair `xi_hh` and its eight conditional pairwise velocity
+  moments on `FINE_EDGES` (`vel_binned`); halobias removed both on
+  2026-11-12. Since then the cumulative `n(>log10 M)` comes from `hmf` and
+  the bin-pair `xi_hh` from `xi_hh_massbin` (the conversion of the
+  threshold emulator `xi_hh_nbar_pt` to mass bins, since 2026-11-13); no
+  emulator serves binned pairwise velocity moments, so they come from
+  measurements or from a checkout of halobias `v0.2.0`.
 - **Annyun** validates `BinnedHaloInputs`, applies HODs / profiles /
   residual dispersions, reduces the mass dimension, and emits
   `LiuluGalaxyIngredients` plus an explicit error budget.
