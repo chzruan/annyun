@@ -86,7 +86,6 @@ and DEGRACE data availability.
 
 ## Key links
 
-- Repository: `/cosma8/data/dp203/dc-ruan1/annyun`
 - Draft: [`paper/annyun_halo_model/annyun_halo_model.tex`](paper/annyun_halo_model/annyun_halo_model.tex)
 - DEGRACE comparisons, their data and write-ups (moved from annyun on
   2026-12-04): halobias `analysis/annyun_degrace_validation_20261204_v1/`
