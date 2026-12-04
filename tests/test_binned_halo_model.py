@@ -4,8 +4,9 @@ Covers: machine-precision agreement of the unit-HOD reduction with the
 reference pair-weighted aggregation algebra, the pair-density closure on the
 shared binned kernel, ordered-pair/symmetry/units/m10-sign conventions,
 exclusion versus unsupported-cell policies with coverage reports, support
-preflights, and the coarsening-sensitivity diagnostic.  Live-emulator tests
-live in ``test_haloemu_bundle.py``.
+preflights, and the coarsening-sensitivity diagnostic.  Annyun's tests do
+not import Haloemu (the live-emulator tests were removed with the adapter on
+2026-12-04).
 """
 
 import numpy as np
@@ -488,8 +489,9 @@ def test_liulu_ingredients_are_plain_and_do_not_touch_streaming(monkeypatch):
 def _tables_kwargs(*, asymmetric, nan_excluded_cell):
     """Synthetic table arrays, optionally asymmetric and/or NaN-on-EXCLUDED.
 
-    The NaN pattern is the one ``haloemu_bundle`` produces: a wedge cell is
-    declared EXCLUDED with ``xi_hh = -1`` while its moments stay NaN.
+    The NaN pattern is the one the removed ``haloemu_bundle`` adapter
+    produced: a wedge cell is declared EXCLUDED with ``xi_hh = -1`` while its
+    moments stay NaN.
     """
     tables = synthetic_tables(B=3)
     fields = {name: np.array(getattr(tables, name)) for name in MOMENTS}

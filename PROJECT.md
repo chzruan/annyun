@@ -55,11 +55,12 @@ binned multipoles---then freeze and circulate the v0.2 release candidate.
   report an undefined density as NaN). `docs/independent_review.md` is the full
   findings record, `docs/review_followups.md` how the decisions went.
 - [ ] Run the complete fast and slow test suites, benchmarks, formatting/type
-  checks, examples, and manuscript build. `pytest` reports 260/262 passing, the
-  manuscript builds, and the examples and benchmarks run. Both failures are in
-  `test_haloemu_bundle.py` and neither is a regression — see the Housekeeping
-  section of `docs/review_followups.md`. Formatting and type checks cannot be
-  run until a tool is configured; none is.
+  checks, examples, and manuscript build. On 2026-12-04 `pytest` passes all
+  270 fast tests (the 3 slow ones were not run). The two earlier failures were
+  in `test_haloemu_bundle.py`, removed that day with the Haloemu adapter
+  (annyun must not depend on Haloemu). At the review the manuscript built and
+  the examples and benchmarks ran; none of them used the adapter. Formatting
+  and type checks cannot be run until a tool is configured; none is.
 - [ ] Circulate the MNRAS draft, confirm authorship and acknowledgements, add
   public code/data links, and connect the observable-level validation to the
   paper.

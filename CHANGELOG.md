@@ -14,6 +14,18 @@
   `"drop-with-budget"` a radial bin in which every cell is lost is now
   reported unsupported (it used to come back supported with zero pairs).
 
+### Removed
+
+- The reference Haloemu adapter `annyun.haloemu_bundle`
+  (`build_binned_inputs_from_haloemu`, `HaloemuCumulativeMassFunction`), its
+  test `tests/test_haloemu_bundle.py` and the `building-binned-halo-inputs`
+  skill (2026-12-04). Annyun must not depend on Haloemu: Haloemu's repository
+  (halobias) imports Annyun. The adapter was optional, had no caller, and no
+  longer worked (it imports `haloemu.properties.vel_fine_measure`, which
+  Haloemu has dropped). Whoever builds `BinnedHaloInputs` (Freyja, or code in
+  halobias) owns the adapter; the last version is
+  `git show aae0d0a:src/annyun/haloemu_bundle.py`.
+
 ### Added
 
 - `BinnedHaloModel(profile_geometry="convolved_fourth_order")`: finite

@@ -1,4 +1,4 @@
-# Binned Haloemu → Annyun interface (`annyun.binned`, `annyun.haloemu_bundle`)
+# Binned Haloemu → Annyun interface (`annyun.binned`)
 
 This document specifies the typed contract by which Annyun consumes
 mass-binned Haloemu halo statistics and applies an arbitrary HOD, and the
@@ -17,9 +17,10 @@ diagnostic path fed only by point-sampled measurements.
 - **Liulu** owns the r–t → LOS projection, velocity PDFs, and redshift-space
   clustering.  Annyun's own `streaming`/`velocity_pdf` modules are not used
   on this path (enforced by test).
-- **Freyja** owns production boundary adapters and provenance enforcement;
-  `annyun.haloemu_bundle.build_binned_inputs_from_haloemu` is a *reference*
-  adapter for research use and says so in its provenance record.
+- **Freyja** owns production boundary adapters and provenance enforcement.
+  Annyun does not import Haloemu: its reference adapter
+  (`annyun.haloemu_bundle`) was removed on 2026-12-04, because Haloemu's
+  repository (halobias) itself depends on Annyun.
 
 ## Data structures (shapes, units)
 
@@ -150,35 +151,23 @@ This is `annyun.velocity.convolved_binned_two_halo_channel`.  Properties:
   supported radial range → error; `cumulative_n`/`n_bin` inconsistency →
   error; satellites without a profile+cosmo → error.
 
-## Haloemu adapter specifics
+## Building the inputs
 
-- Mass edges must lie on Haloemu `FINE_EDGES` (13 bins on [12.5, 14.2]).
-- Radial slabs below `trust_r_min` (default 3.0 Mpc/h, Haloemu's declared
-  bin-average resolvability floor) or outside the `xi_mm` support
-  ([2.04, 124.8] Mpc/h) are TRIMMED; the delivered coverage is r ∈
-  [3.0, 122.5] on the wideA grid.
-- Emulator NaN cells inside supported slabs: below the exclusion-wedge
-  scale `1.5·(R200c(M1)+R200c(M2))` they are declared EXCLUDED (recorded in
-  coverage flags), otherwise MISSING.
-- `c12` routing: the registry's `validity["c12_route"]` must be `"native"`
-  (verified for LCDM and fRn1); a degraded route raises by default
-  (`on_degraded_c12="warn"` accepts with a `RuntimeWarning` + coverage
-  flag).  An incomplete higher-moment set drops the whole higher group
-  loudly and falls back to the second-order-only contract.
-- The top mass bin [14.0, 14.2] uses Tinker-extended bias in `xi_hh`
-  (flag `b-Tinker-extended-above-14.0`).
-- θ outside the 64-model training design box triggers a warning and a
-  coverage flag; enforcement is Freyja's responsibility (the registry
-  itself extrapolates silently).
+Annyun no longer ships a Haloemu adapter: the caller (Freyja, or code in
+halobias) builds `BinnedHaloInputs` itself.  The rules the removed adapter
+used (mass edges on Haloemu `FINE_EDGES`; radial slabs below 3 Mpc/h or
+outside the `xi_mm` support TRIMMED; emulator NaN cells below the
+exclusion-wedge scale `1.5·(R200c(M1)+R200c(M2))` EXCLUDED, other NaN cells
+MISSING; native `c12` route required) can be read in its last version:
+`git show aae0d0a:src/annyun/haloemu_bundle.py`.
 
 ## Usage
 
 ```python
 from annyun import (BinnedHaloModel, ZhengHOD, NFWProfile,
-                    PerBinVelocityDispersions, build_binned_inputs_from_haloemu)
+                    PerBinVelocityDispersions)
 
-inputs = build_binned_inputs_from_haloemu(
-    gravity="LCDM", redshift=0.25, theta=[0.3111, 0.6766, 0.9665, 0.810])
+inputs = ...   # a BinnedHaloInputs built by the caller's adapter
 model = BinnedHaloModel(
     inputs, ZhengHOD(logMcut=13.2, logM1=13.9, alpha=1.0, sigma=0.2),
     cosmo=cosmo, profile=NFWProfile(),
@@ -189,14 +178,14 @@ budget = model.error_budget()
 
 ## Validation status
 
-Automated (see `tests/test_binned_halo_model.py`,
-`tests/test_haloemu_bundle.py`): unit-HOD reduction reproduces the
-reference pair-weighted aggregation and live `vel_binned` single-bin
-aggregation to machine/near-machine precision; closure at 1e-12; ordered
-channels, symmetry, units, and `m10 < 0` parity; all cell policies with
-coverage reports; support preflights; native c12 on both gravities with
-loud degraded fallbacks; end-to-end Haloemu → Annyun → Liulu NIG multipole
-smoke tests for LCDM and fRn1.
+Automated (see `tests/test_binned_halo_model.py`): unit-HOD reduction
+reproduces the reference pair-weighted aggregation to machine precision;
+closure at 1e-12; ordered channels, symmetry, units, and `m10 < 0` parity;
+all cell policies with coverage reports; support preflights.  The checks
+that needed live Haloemu (the `vel_binned` single-bin aggregation, native
+`c12` on both gravities with loud degraded fallbacks, and the Haloemu →
+Annyun → Liulu NIG smoke tests for LCDM and fRn1) were removed with the
+adapter on 2026-12-04; they belong with whichever code builds the inputs.
 
 **Remaining scientific validation** (not run automatically): DEGRACE
 catalogue closure — measure binned `xi_hh` + PairVel moments on

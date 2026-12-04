@@ -55,10 +55,6 @@ from .binned import (
     PerBinVelocityDispersions,
     TabulatedCumulativeMassFunction,
 )
-from .haloemu_bundle import (
-    HaloemuCumulativeMassFunction,
-    build_binned_inputs_from_haloemu,
-)
 from .populate import populate_hod
 from ._consistency import annyun_ingredients_from_halocat
 from .cosmology import validate_flat_lcdm
@@ -113,8 +109,6 @@ __all__ = [
     "MassBinning",
     "PerBinVelocityDispersions",
     "TabulatedCumulativeMassFunction",
-    "HaloemuCumulativeMassFunction",
-    "build_binned_inputs_from_haloemu",
     "populate_hod",
     "annyun_ingredients_from_halocat",
     "cosmology",
