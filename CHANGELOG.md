@@ -25,6 +25,20 @@
   Haloemu has dropped). Whoever builds `BinnedHaloInputs` (Freyja, or code in
   halobias) owns the adapter; the last version is
   `git show aae0d0a:src/annyun/haloemu_bundle.py`.
+- Everything tied to the DEGRACE simulations moved to the halobias repository,
+  `analysis/annyun_degrace_validation_20261204_v1/` (2026-12-04): the halocat
+  and pycorr glue `annyun._consistency` (`annyun_ingredients_from_halocat`,
+  `run_consistency`, `run_consistency_jensen`; now
+  `scripts/annyun_consistency.py` there), all twelve files of `scripts/`, the
+  tests that need halocat (`test_consistency_ingredients.py`,
+  `test_populate_integration.py`, `test_degrace_hod_velocity_validation.py`,
+  `test_degrace_velocity_validation.py`), the notebooks
+  `mock_vs_theory.ipynb` and `xi_gg_haloemu_vs_simulation.ipynb` with
+  `_make_mock_nb.py`, the three DEGRACE write-ups in `docs/`, `validation/`
+  and the untracked `results/`. annyun is a general halo-model code and now
+  depends on neither halocat, Haloemu nor pycorr: the optional `populate`
+  dependencies and the `slow` test marker are gone. The last annyun version
+  with these files is `a6138d6`.
 
 ### Added
 

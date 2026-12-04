@@ -17,12 +17,10 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest"]
 notebook = ["matplotlib", "jupyter"]
-populate = ["pycorr", "halocat"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q -m 'not slow'"
-markers = ["slow: integration tests that load halocat data and run pycorr (deselected by default)"]
+addopts = "-q"

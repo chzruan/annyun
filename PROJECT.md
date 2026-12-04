@@ -56,9 +56,10 @@ binned multipoles---then freeze and circulate the v0.2 release candidate.
   findings record, `docs/review_followups.md` how the decisions went.
 - [ ] Run the complete fast and slow test suites, benchmarks, formatting/type
   checks, examples, and manuscript build. On 2026-12-04 `pytest` passes all
-  270 fast tests (the 3 slow ones were not run). The two earlier failures were
-  in `test_haloemu_bundle.py`, removed that day with the Haloemu adapter
-  (annyun must not depend on Haloemu). At the review the manuscript built and
+  263 tests. The two earlier failures were in `test_haloemu_bundle.py`,
+  removed that day with the Haloemu adapter (annyun must not depend on
+  Haloemu); the same day the DEGRACE comparisons, with their 10 tests that
+  need halocat (3 of them slow), moved to halobias. At the review the manuscript built and
   the examples and benchmarks ran; none of them used the adapter. Formatting
   and type checks cannot be run until a tool is configured; none is.
 - [ ] Circulate the MNRAS draft, confirm authorship and acknowledgements, add
@@ -87,8 +88,9 @@ and DEGRACE data availability.
 
 - Repository: `/cosma8/data/dp203/dc-ruan1/annyun`
 - Draft: [`paper/annyun_halo_model/annyun_halo_model.tex`](paper/annyun_halo_model/annyun_halo_model.tex)
-- Data: [`validation/`](validation/)
-- Notes: [`docs/galaxy_velocity_moments.md`](docs/galaxy_velocity_moments.md), [`docs/galaxy_streaming_model.md`](docs/galaxy_streaming_model.md), [`docs/degrace_hod_velocity_validation.md`](docs/degrace_hod_velocity_validation.md), [`docs/degrace_velocity_nig_validation.md`](docs/degrace_velocity_nig_validation.md)
+- DEGRACE comparisons, their data and write-ups (moved from annyun on
+  2026-12-04): halobias `analysis/annyun_degrace_validation_20261204_v1/`
+- Notes: [`docs/galaxy_velocity_moments.md`](docs/galaxy_velocity_moments.md), [`docs/galaxy_streaming_model.md`](docs/galaxy_streaming_model.md)
 - Collaboration channel: TBD
 
 ## Decision log

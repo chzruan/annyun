@@ -96,11 +96,12 @@ xi_s_mu = streaming.xi_s_smu(s, mu)
 xi_ell = streaming.multipoles_binned(s_edges, ell_max=4)
 ```
 
-The direct ten-box DEGRACE halo-velocity validation is documented in
-[`docs/degrace_velocity_nig_validation.md`](docs/degrace_velocity_nig_validation.md).
-The independent HOD-populated galaxy mock versus analytical velocity-moment
-closure is documented in
-[`docs/degrace_hod_velocity_validation.md`](docs/degrace_hod_velocity_validation.md).
+The direct ten-box DEGRACE halo-velocity validation and the independent
+HOD-populated galaxy mock versus analytical velocity-moment closure are
+documented in the halobias repository, in
+`analysis/annyun_degrace_validation_20261204_v1/docs/`
+(`degrace_velocity_nig_validation.md` and
+`degrace_hod_velocity_validation.md`; moved there from annyun on 2026-12-04).
 For `LCDM`, `z=0.25`, and fiducial boxes 1--10, essentially every well-sampled
 four-moment cell admits a finite NIG and NIG improves held-out log score most
 strongly at 15--60 Mpc/h.
@@ -182,15 +183,12 @@ The native plane-parallel streaming model uses those raw pair densities and
 moments directly. Its recommended four-moment closure is NIG (rather than
 skew-t, following the companion `liulu` validation); see
 `docs/galaxy_streaming_model.md`.
-For the COSMA HOD mock-vs-theory check, see
-`examples/xi_gg_haloemu_vs_simulation.ipynb` and
-`docs/xi_gg_simulation_comparison.md`. That workflow populates haloes with
-HOD galaxies, measures the mock real-space `xi_gg` with pycorr, computes the
-annyun prediction from binned haloemu `xi_hh`, and compares both on the same
-radial bins without interpolation.
-`populate_hod` can draw mock galaxy catalogues from halo catalogues, and
-`annyun_ingredients_from_halocat` is available when the optional
-`populate` dependencies are installed.
+The comparisons with the DEGRACE simulations (HOD mock `xi_gg` measured with
+pycorr against the annyun prediction, and the halocat loaders formerly
+exported as `annyun_ingredients_from_halocat`) moved to the halobias
+repository on 2026-12-04: `analysis/annyun_degrace_validation_20261204_v1/`.
+annyun itself depends on neither halocat, Haloemu nor pycorr.
+`populate_hod` can draw mock galaxy catalogues from halo catalogues.
 
 ## Concepts
 

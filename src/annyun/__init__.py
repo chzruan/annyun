@@ -56,7 +56,6 @@ from .binned import (
     TabulatedCumulativeMassFunction,
 )
 from .populate import populate_hod
-from ._consistency import annyun_ingredients_from_halocat
 from .cosmology import validate_flat_lcdm
 from . import cosmology, concentration, kernels, ft, grids
 
@@ -110,7 +109,6 @@ __all__ = [
     "PerBinVelocityDispersions",
     "TabulatedCumulativeMassFunction",
     "populate_hod",
-    "annyun_ingredients_from_halocat",
     "cosmology",
     "concentration",
     "kernels",

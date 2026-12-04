@@ -1,7 +1,9 @@
 """HOD-populate: build a mock galaxy catalogue from a halo catalogue.
 
 Core function lives here with no halocat / pycorr dependency. The
-loader-and-pipeline glue lives in `annyun._consistency`.
+DEGRACE loader-and-pipeline glue (formerly `annyun._consistency`) moved to
+halobias on 2026-12-04:
+`analysis/annyun_degrace_validation_20261204_v1/scripts/annyun_consistency.py`.
 """
 
 from __future__ import annotations

@@ -11,8 +11,9 @@ retained as a transparent second-order baseline. Skew-t is not duplicated in
 annyun.
 
 A direct leave-one-box-out test on DEGRACE `LCDM`, `z=0.25`, fiducial boxes
-1--10 is reported in
-[`degrace_velocity_nig_validation.md`](degrace_velocity_nig_validation.md).
+1--10 is reported in the halobias repository,
+`analysis/annyun_degrace_validation_20261204_v1/docs/degrace_velocity_nig_validation.md`
+(moved there from annyun on 2026-12-04).
 The measured halo-centre moments are almost universally NIG feasible, and the
 held-out log-score improvement over Gaussian grows toward 15--60 Mpc/h.
 
