@@ -29,7 +29,7 @@ Gaussian closure on 15--60 Mpc/h, while the NIG-over-skew-$t$ choice follows
 the companion `liulu` analysis. A compiled full-physics MNRAS draft now
 documents the shared HMF/HOD/profile kernels, real-space clustering,
 velocity moments, NIG closure, streaming equation, and DEGRACE validation.
-The feature set is now consolidated into reviewable commits on `master`, but
+The feature set is now consolidated into reviewable commits on `main`, but
 is still unreleased and untagged.
 
 ## Current milestone
