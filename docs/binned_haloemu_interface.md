@@ -72,6 +72,57 @@ cell-constant occupations and tags every result accordingly.
 `convergence_claim` is always `False`, and 13-bin vs coarser agreement must
 not be quoted as convergence.
 
+## Two-halo satellite geometry (`profile_geometry`)
+
+The binned two-halo sums weight every mass cell with `W̄_X W̄_Y (1 + xi_ab)`
+and its residual-dressed raw moments.  In the default `"host_center"` mode
+both are read at the galaxy separation `r`, as if every galaxy sat at its
+host centre — correct for `cc`, and for the satellite channels only to
+order `(R_h / r)^2`.  With `profile_geometry="convolved_fourth_order"` the
+satellite channels are evaluated with the finite offsets: for a `cs` pair
+at galaxy separation `r` the host pair sits at `R = r - d`, so each cell's
+pair factor and raw moments are read at `|r - y|` and integrated over the
+bin's occupation-averaged (`dn/dlog10M · N_s`) satellite-profile offset
+kernel `K_b(y)` (`ss` uses the self-convolution `K_a * K_b`), and the
+axisymmetric moment tensors are rotated from the `R̂` frame into the `r̂`
+frame (`v_r = γ v_R + sqrt(1-γ²) v_T`, azimuth averaged; the same algebra as
+the point-grid `convolved_fourth_order` mode, `annyun.velocity.geometry`).
+This is `annyun.velocity.convolved_binned_two_halo_channel`.  Properties:
+
+- the convolved pair density and the moment densities share one (joint)
+  support — the pair factor is zero on non-VALID cells — so the channel
+  moments remain `J / D` over the contributing host pairs;
+- `cc` and the one-halo term are untouched; `sc` mirrors `cs` exactly;
+- the velocity-space traces `m20 + 2 m02` and `m40 + 4 m22 + 8/3 m04` are
+  rotation invariants (tested); the rotation moves radial into transverse
+  variance where `γ < 1`, which is why the host-centre `c02`, `c22`, `c04`
+  of the satellite channels are low at a few `R_h`;
+- output nodes with `r + 2 R_h,max > r[-1]` cannot be convolved on the
+  tabulated range and keep the host-centre values (reported as
+  `host_center_tail_nodes`); extend the tables past the science range by
+  `2 R_h,max` to avoid it;
+- the kernels are tabulated on `offset_grid` (default `(1e-5, 1e3, 2048)`
+  Mpc/h) and must integrate to unity within
+  `geometry_normalization_tolerance`; `satellite_offset_kernels()` exposes
+  them so that a caller convolving the pair density separately (Freyja's
+  xi-only density route) uses identical kernels;
+- `geometry_method="operator"` (default) evaluates the convolution through
+  a grid-only sparse quadrature operator (`annyun.velocity.
+  _binned_offset_operator`): the interpolation in `log R` and the `mu`
+  quadrature are factored out of the per-cell work as polynomial weights
+  on the source intervals, the rotation is applied after the `mu` sum and
+  the residual after the integral, so a production evaluation of `cs` and
+  `ss` takes seconds; the operator (~240 MB at production resolution) is
+  cached in the process across models, HOD rows and cosmologies that share
+  the `r` and offset grids (`geometry_operator_cache`;
+  `annyun.velocity.clear_offset_quadrature_operator_cache()`).
+  `geometry_method="lattice"` is the reference evaluation on the full
+  `(r, y, mu)` lattice, identical to roundoff and two to three orders of
+  magnitude slower; keep it for verification.  What depends on the HOD in
+  this geometry: the channel weights, the per-bin kernels (occupation
+  averaging within each bin over the 64-node quadrature) and the joint
+  support; the operator and the per-cell polynomial coefficients do not.
+
 ## Failure policies
 
 - **NaN is never a value**: NaN inside a VALID cell → `ValueError` at

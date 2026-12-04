@@ -69,7 +69,12 @@ from .contracts import (
     validate_evaluated_dispersions,
     validate_evaluated_halo_moments,
 )
+from ._binned_offset_operator import (
+    clear_offset_quadrature_operator_cache,
+    offset_quadrature_operator_cache_info,
+)
 from .geometry import (
+    convolved_binned_two_halo_channel,
     _build_offset_pair_geometry,
     _delta_offset_pair_fields,
     _halo_moment_fields,

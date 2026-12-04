@@ -87,14 +87,18 @@ from numpy.typing import ArrayLike, NDArray
 
 from .cosmology import validate_flat_lcdm
 from .hod import HOD
+from .ft import paired_k_from_r
+from .profile_geometry import _IsotropicSatelliteOffsetKernels
 from .velocity import (
     GalaxyVelocityDispersions,
     GalaxyVelocityMomentsResult,
+    HaloPairMoments,
     OrderedPairVelocityMoments,
     PairwiseVelocityMoments,
     _zero_moments,
     central_to_raw_moments,
     combine_one_two_halo_channels,
+    convolved_binned_two_halo_channel,
     dress_with_isotropic_residual,
     isotropic_gaussian_pair_densities,
     moments_from_densities,
@@ -587,6 +591,44 @@ class BinnedHaloModel:
         Policy for MISSING/TRIMMED cells (module docstring).  Default
         ``"drop-with-budget"``: no radial bin is lost because one cell has
         no value; read ``error_budget().dropped_pair_fraction``.
+    profile_geometry : {"host_center", "convolved_fourth_order"}
+        Two-halo geometry for the satellite channels.  ``"host_center"``
+        (default, legacy) reads the cell pair factor and moments at the
+        galaxy separation ``r`` as if both galaxies sat at their host
+        centres.  ``"convolved_fourth_order"`` integrates the finite
+        satellite offsets: pair factor and residual-dressed raw moments of
+        every cell are read at the host separation ``|r - y|`` over the
+        bin's occupation-averaged satellite-profile offset kernel, and the
+        rank-1..4 moment tensors are rotated from the host-pair axis into the
+        galaxy-separation frame (the binned analogue of
+        ``HaloModel.galaxy_velocity_moments(profile_geometry=
+        "convolved_fourth_order")``).  Requires the complete higher-order
+        tables, ``profile`` and ``cosmo``.  Output nodes with
+        ``r + 2 R_h,max > r[-1]`` keep the host-centre contraction and are
+        counted in the result assumptions; extend the tables past the
+        science range to avoid that.
+    offset_grid : (float, float, int)
+        Logarithmic offset grid ``(y_min, y_max, size)`` in Mpc/h on which
+        the satellite offset kernels are tabulated and integrated
+        (``"convolved_fourth_order"`` only).  The per-bin kernels must
+        integrate to unity on it within ``geometry_normalization_tolerance``.
+    geometry_mu_order, geometry_radius_chunk_size : int
+        Gauss-Legendre order of the offset polar angle and the number of
+        output radii per geometry chunk (memory bound).
+    geometry_method : {"operator", "lattice"}
+        How the convolved satellite channels are evaluated.  ``"operator"``
+        (default) uses the factorised grid-only quadrature operator of
+        :mod:`annyun.velocity._binned_offset_operator` -- the same sums as
+        the reference, associated differently, cached across models sharing
+        the ``r`` and offset grids; ``"lattice"`` is the reference evaluation
+        on the full ``(r, y, mu)`` lattice (slow; for verification).
+    geometry_operator_cache : bool
+        Reuse the cached grid operator across models (``"operator"`` only).
+    geometry_kernel_batch_size : int
+        Offset kernels contracted per batch by the operator evaluation
+        (bounds its dense intermediate; ``"operator"`` only).
+    geometry_normalization_tolerance, geometry_negative_kernel_tolerance : float
+        Kernel gates, as in ``HaloModel.galaxy_velocity_moments``.
 
     Raises
     ------
@@ -612,9 +654,44 @@ class BinnedHaloModel:
         tolerance: float = 1e-12,
         support_occupancy_tolerance: float = 1e-3,
         one_halo_quadrature_points: int = 48,
+        profile_geometry: Literal["host_center", "convolved_fourth_order"] = "host_center",
+        offset_grid: tuple[float, float, int] = (1.0e-5, 1.0e3, 2048),
+        geometry_mu_order: int = 16,
+        geometry_radius_chunk_size: int = 8,
+        geometry_normalization_tolerance: float = 5e-3,
+        geometry_negative_kernel_tolerance: float = 1e-7,
+        geometry_method: Literal["operator", "lattice"] = "operator",
+        geometry_operator_cache: bool = True,
+        geometry_kernel_batch_size: int = 8,
     ) -> None:
         if not isinstance(inputs, BinnedHaloInputs):
             raise TypeError("inputs must be a BinnedHaloInputs instance")
+        if profile_geometry not in {"host_center", "convolved_fourth_order"}:
+            raise ValueError(
+                "profile_geometry must be 'host_center' or 'convolved_fourth_order'"
+            )
+        if profile_geometry == "convolved_fourth_order" and not inputs.tables.has_higher_order:
+            raise ValueError(
+                "profile_geometry='convolved_fourth_order' rotates rank-three and "
+                "rank-four tensors and requires the complete c30, c12, c40, c22, c04 tables"
+            )
+        y_min, y_max, y_size = offset_grid
+        if not (0.0 < float(y_min) < float(y_max)) or int(y_size) < 128:
+            raise ValueError("offset_grid must be (y_min, y_max, size) with 0 < y_min < y_max and size >= 128")
+        self.profile_geometry = profile_geometry
+        self.offset_grid = (float(y_min), float(y_max), int(y_size))
+        self.geometry_mu_order = int(geometry_mu_order)
+        self.geometry_radius_chunk_size = int(geometry_radius_chunk_size)
+        self.geometry_normalization_tolerance = float(geometry_normalization_tolerance)
+        self.geometry_negative_kernel_tolerance = float(geometry_negative_kernel_tolerance)
+        if geometry_method not in {"operator", "lattice"}:
+            raise ValueError("geometry_method must be 'operator' or 'lattice'")
+        self.geometry_method = geometry_method
+        self.geometry_operator_cache = bool(geometry_operator_cache)
+        self.geometry_kernel_batch_size = int(geometry_kernel_batch_size)
+        if self.geometry_kernel_batch_size <= 0:
+            raise ValueError("geometry_kernel_batch_size must be positive")
+        self._offset_kernels_cache: _IsotropicSatelliteOffsetKernels | None = None
         if occupation_weighting not in {"cumulative-quadrature", "cell-constant"}:
             raise ValueError(
                 "occupation_weighting must be 'cumulative-quadrature' or 'cell-constant'"
@@ -969,7 +1046,116 @@ class BinnedHaloModel:
             key: np.where(contributing, value, 0.0) for key, value in fields.items()
         }
 
+    def satellite_offset_kernels(self) -> _IsotropicSatelliteOffsetKernels:
+        """Occupation-averaged per-bin satellite offset kernels on ``offset_grid``.
+
+        Each bin's profile is the ``dn/dlog10M * N_s`` weighted mean of the
+        satellite profile over the bin's quadrature nodes (the tagged
+        cell-constant route uses the bin midpoint), normalised on the grid;
+        the compact support is the largest halo radius of the bin.  These
+        are the kernels of the finite-profile two-halo velocity geometry and
+        are exposed so that a caller convolving the pair density on its own
+        (Freyja's xi-only density route) uses identical kernels.
+        """
+        if self._offset_kernels_cache is not None:
+            return self._offset_kernels_cache
+        if self.profile is None or self.cosmo is None:
+            raise ValueError("satellite offset kernels require profile and cosmo")
+        y_min, y_max, y_size = self.offset_grid
+        y = np.geomspace(y_min, y_max, y_size)
+        k = paired_k_from_r(y)
+        edges = self.inputs.binning.edges
+        n_bins = self.inputs.binning.n_bins
+        z = float(self.inputs.coverage.redshift)
+        if self._node_density is None:
+            nodes = 0.5 * (edges[:-1] + edges[1:])
+            slices = [slice(b, b + 1) for b in range(n_bins)]
+            measure = np.asarray(self.inputs.n_bin, dtype=float)
+        else:
+            nodes = self._nodes
+            slices = self._bin_slices()
+            measure = self._node_weights * self._node_density
+        occupation = np.asarray(self.hod.N_s(nodes), dtype=float)
+        node_u_y = np.asarray(self.profile.u_r(y, nodes, z, self.cosmo), dtype=float)
+        node_u_k = np.asarray(self.profile.u_k(k, nodes, z, self.cosmo), dtype=float)
+        u_y = np.zeros((n_bins, y.size))
+        u_k = np.ones((n_bins, k.size))
+        halo_radius = np.zeros(n_bins)
+        for b, section in enumerate(slices):
+            weight = measure[section] * occupation[section]
+            norm = float(np.sum(weight))
+            if norm <= 0.0:
+                continue
+            u_y[b] = np.einsum("m,mr->r", weight / norm, node_u_y[section])
+            u_k[b] = np.einsum("m,mk->k", weight / norm, node_u_k[section])
+            _, radii = self.profile.c_and_R(
+                np.concatenate((nodes[section], [edges[b + 1]])), z, self.cosmo
+            )
+            halo_radius[b] = float(np.max(np.asarray(radii, dtype=float)))
+        self._offset_kernels_cache = _IsotropicSatelliteOffsetKernels(
+            y=y,
+            k=k,
+            u_s_y=u_y,
+            u_s_k=u_k,
+            halo_radius=halo_radius,
+            normalization_tolerance=self.geometry_normalization_tolerance,
+            negative_tolerance=self.geometry_negative_kernel_tolerance,
+        )
+        return self._offset_kernels_cache
+
     def _two_halo_channels(self) -> OrderedPairVelocityMoments:
+        if self.profile_geometry == "convolved_fourth_order":
+            return self._convolved_two_halo_channels()
+        return self._host_center_two_halo_channels()
+
+    def _convolved_two_halo_channels(self) -> OrderedPairVelocityMoments:
+        """Finite-profile satellite channels; ``cc`` has no offsets and keeps the host-centre sum."""
+        host = self._host_center_two_halo_channels()
+        tables = self.inputs.tables
+        if not bool(np.any(self.weights.W_s > 0.0)):
+            return host
+        kernels = self.satellite_offset_kernels()
+        pair_factor = self._pair_factor * self.r_valid[None, None, :]
+        moments = HaloPairMoments(
+            **{name: np.asarray(getattr(tables, name), dtype=float) for name in _MOMENT_NAMES}
+        )
+        sigma = {"c": self.weights.sigma_c_sq, "s": self.weights.sigma_s_sq}
+        channels: dict[str, PairwiseVelocityMoments] = {"cc": host.cc}
+        for name in ("cs", "ss"):
+            wx, wy = self._channel_weights(name)
+            x_type, y_type = _CHANNEL_TYPES[name]
+            channels[name] = convolved_binned_two_halo_channel(
+                name=name,
+                r=tables.r,
+                pair_factor=pair_factor,
+                valid=self._contributing & self.r_valid[None, None, :],
+                halo_moments=moments,
+                weight_1=wx,
+                weight_2=wy,
+                sigma_1_sq=sigma[x_type],
+                sigma_2_sq=sigma[y_type],
+                offset_kernels=kernels,
+                tolerance=self.tolerance,
+                mu_order=self.geometry_mu_order,
+                radius_chunk_size=self.geometry_radius_chunk_size,
+                method=self.geometry_method,
+                operator_cache=self.geometry_operator_cache,
+                kernel_batch_size=self.geometry_kernel_batch_size,
+                assumptions=self._assumptions(),
+            )
+        # Symmetric tables, symmetric kernels and swapped weights make ``sc``
+        # the exact mirror of ``cs``; the ordered-pair factor of two comes from
+        # summing both, as in the host-centre path.
+        cs = channels["cs"]
+        channels["sc"] = moments_from_densities(
+            cs.D, cs.J10, cs.J20, cs.J02,
+            J30=cs.J30, J12=cs.J12, J40=cs.J40, J22=cs.J22, J04=cs.J04,
+            tolerance=self.tolerance, r=tables.r, pair_channel="sc", halo_term="2h",
+            assumptions=dict(cs.assumptions),
+        )
+        return OrderedPairVelocityMoments(**channels)
+
+    def _host_center_two_halo_channels(self) -> OrderedPairVelocityMoments:
         tables = self.inputs.tables
         r = tables.r
         channels: dict[str, PairwiseVelocityMoments] = {}
@@ -1200,7 +1386,7 @@ class BinnedHaloModel:
             "occupation_weighting": self.weights.method,
             "unsupported_cells": self.unsupported_cells,
             "residual_model": "independent_isotropic_gaussian",
-            "profile_geometry": "host_center",
+            "profile_geometry": self.profile_geometry,
             "mass_convention": self.inputs.binning.mass_convention,
             "velocity_unit": self.inputs.velocity_unit,
             "r_convention": self.inputs.tables.r_convention,
@@ -1230,7 +1416,7 @@ class BinnedHaloModel:
             two_halo=two_halo,
             channels=channels,
             total=total,
-            profile_geometry="host_center",
+            profile_geometry=self.profile_geometry,
             assumptions=assumptions,
             numerical_tolerance=self.tolerance,
             support=self.r_valid.copy(),
@@ -1421,6 +1607,15 @@ class BinnedHaloModel:
             tolerance=self.tolerance,
             support_occupancy_tolerance=self.support_occupancy_tolerance,
             one_halo_quadrature_points=self.one_halo_quadrature_points,
+            profile_geometry=self.profile_geometry,
+            offset_grid=self.offset_grid,
+            geometry_mu_order=self.geometry_mu_order,
+            geometry_radius_chunk_size=self.geometry_radius_chunk_size,
+            geometry_normalization_tolerance=self.geometry_normalization_tolerance,
+            geometry_negative_kernel_tolerance=self.geometry_negative_kernel_tolerance,
+            geometry_method=self.geometry_method,
+            geometry_operator_cache=self.geometry_operator_cache,
+            geometry_kernel_batch_size=self.geometry_kernel_batch_size,
         )
         fine = self.galaxy_velocity_moments()
         coarse = coarse_model.galaxy_velocity_moments()
