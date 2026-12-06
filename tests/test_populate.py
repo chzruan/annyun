@@ -449,3 +449,101 @@ def test_populate_isotropy(cosmo, profile):
     dof = 11
     upper = dof + 5 * np.sqrt(2 * dof)
     assert chi2 < upper, f"isotropy chi2={chi2:.1f} > 5sigma upper {upper:.1f}"
+
+
+# ---------------- one dispersion per halo (HaloDispersionVelocityBias) ----------------
+
+def _moving_halos(n_halo, seed, lo=12.8, hi=14.6):
+    rng = np.random.default_rng(seed)
+    halos = {name: rng.uniform(0.0, 1024.0, n_halo) for name in ("x", "y", "z")}
+    halos.update({name: rng.normal(0.0, 300.0, n_halo) for name in ("vx", "vy", "vz")})
+    halos["Mtot"] = 10.0 ** np.linspace(lo, hi, n_halo)
+    return halos
+
+
+def _median_dispersion(log_mass):
+    return 170.0 * 10.0 ** ((np.asarray(log_mass) - 13.0) / 3.0)
+
+
+def test_populate_halo_dispersion_bias_does_not_move_the_galaxies(cosmo, profile, hod):
+    from annyun.velocity import CallableGalaxyVelocityDispersions, HaloDispersionVelocityBias
+
+    halos = _moving_halos(3_000, 5)
+    fixed = CallableGalaxyVelocityDispersions(
+        sigma_c_sq=lambda value: np.full_like(value, 30.0**2),
+        sigma_s_sq=lambda value: np.full_like(value, 250.0**2),
+    )
+    per_halo = HaloDispersionVelocityBias(sigma_median=_median_dispersion, scatter=0.05)
+    kwargs = dict(z=0.25, box_size=1024.0)
+    a = populate_hod(halos, hod, profile, cosmo, rng=np.random.default_rng(7),
+                     velocity_dispersions=fixed, **kwargs)
+    b = populate_hod(halos, hod, profile, cosmo, rng=np.random.default_rng(7),
+                     velocity_dispersions=per_halo, **kwargs)
+    for key in ("x", "y", "z", "gtype", "host_idx"):
+        np.testing.assert_array_equal(a[key], b[key])
+    assert "sigma_h" not in a and b["sigma_h"].shape == b["x"].shape
+    assert not np.array_equal(a["vx"], b["vx"])
+
+
+def test_populate_halo_dispersion_bias_draws_one_dispersion_per_halo(cosmo, profile, hod):
+    from annyun.velocity import HaloDispersionVelocityBias
+
+    halos = _moving_halos(6_000, 11)
+    scatter, alpha_c, alpha_s = 0.2, 0.3, 0.8
+    bias = HaloDispersionVelocityBias(sigma_median=_median_dispersion, scatter=scatter,
+                                      alpha_c=alpha_c, alpha_s=alpha_s)
+    galaxies = populate_hod(halos, hod, profile, cosmo, z=0.25, box_size=1024.0,
+                            rng=np.random.default_rng(3), velocity_dispersions=bias)
+    host = galaxies["host_idx"]
+    # the central and the satellites of a halo share its dispersion
+    order = np.argsort(host, kind="stable")
+    same_host = np.diff(host[order]) == 0
+    assert same_host.sum() > 500
+    np.testing.assert_array_equal(np.diff(galaxies["sigma_h"][order])[same_host], 0.0)
+    # the drawn dispersions are lognormal about the median, with the given scatter
+    log_ratio = np.log(galaxies["sigma_h"] / _median_dispersion(np.log10(halos["Mtot"][host])))
+    first = np.r_[True, ~same_host]                      # one entry per occupied halo
+    per_halo = log_ratio[order][first]
+    assert abs(per_halo.mean()) < 0.02
+    np.testing.assert_allclose(per_halo.std(), scatter, rtol=0.05)
+    # residual velocities: alpha times the host's own dispersion, per component
+    residual = np.column_stack([galaxies[name] for name in ("vx", "vy", "vz")]) - np.column_stack(
+        [halos[name][host] for name in ("vx", "vy", "vz")])
+    scaled = residual / galaxies["sigma_h"][:, None]
+    for gtype, alpha in ((0, alpha_c), (1, alpha_s)):
+        selected = galaxies["gtype"] == gtype
+        assert np.count_nonzero(selected) > 1_000
+        assert np.all(np.abs(scaled[selected].mean(axis=0)) < 0.1 * alpha)
+        np.testing.assert_allclose(scaled[selected].var(axis=0), alpha**2, rtol=0.1)
+
+
+def test_halo_dispersion_bias_means_and_validation(cosmo, profile, hod):
+    from annyun.velocity import HaloDispersionVelocityBias
+
+    masses = np.array([12.5, 13.0, 14.0])
+    bias = HaloDispersionVelocityBias(sigma_median=_median_dispersion,
+                                      scatter=lambda value: 0.05 + 0.0 * value,
+                                      alpha_s=lambda value: 0.9 + 0.1 * (value - 13.5))
+    assert bias.alpha_c == 0.14                                   # the defaults are 0.14 and 0.9
+    mean_square = _median_dispersion(masses) ** 2 * np.exp(2 * 0.05**2)
+    np.testing.assert_allclose(bias.mean_square_dispersion(logM=masses), mean_square)
+    np.testing.assert_allclose(bias.fourth_moment_ratio(logM=masses), np.exp(4 * 0.05**2))
+    evaluated = bias.evaluate(logM=masses)
+    np.testing.assert_allclose(evaluated.sigma_c_sq, 0.14**2 * mean_square)
+    np.testing.assert_allclose(evaluated.sigma_s_sq, (0.9 + 0.1 * (masses - 13.5)) ** 2 * mean_square)
+    # without scatter every halo of a mass gets the median; repeated masses are allowed
+    exact = HaloDispersionVelocityBias(sigma_median=_median_dispersion).sample(
+        logM=np.array([13.0, 12.5, 13.0]), rng=np.random.default_rng(0))
+    np.testing.assert_allclose(exact.sigma_h, _median_dispersion(np.array([13.0, 12.5, 13.0])))
+    np.testing.assert_allclose(exact.sigma_s, 0.9 * exact.sigma_h)
+    with pytest.raises(ValueError, match="alpha_s must be finite and non-negative"):
+        HaloDispersionVelocityBias(sigma_median=_median_dispersion, alpha_s=-0.1)
+    with pytest.raises(TypeError, match="function of logM"):
+        HaloDispersionVelocityBias(sigma_median=170.0)
+    with pytest.raises(ValueError, match="sigma_median must be positive"):
+        HaloDispersionVelocityBias(sigma_median=lambda value: 0.0 * value).sample(
+            logM=masses, rng=np.random.default_rng(0))
+    empty = {name: np.zeros(0) for name in ("x", "y", "z", "vx", "vy", "vz", "Mtot")}
+    out = populate_hod(empty, hod, profile, cosmo, z=0.25, box_size=1024.0,
+                       rng=np.random.default_rng(0), velocity_dispersions=bias)
+    assert out["sigma_h"].shape == (0,) and out["vx"].shape == (0,)

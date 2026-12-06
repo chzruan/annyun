@@ -345,6 +345,141 @@ class GaussianVelocityBias:
             sigma_c_sq=(self.alpha_c * sigma_vir) ** 2,
             sigma_s_sq=(self.alpha_s * sigma_vir) ** 2,
         )
+
+
+@dataclass(frozen=True)
+class SampledHaloVelocityDispersions:
+    """One draw per halo: its own dispersion and the residual dispersions of its galaxies.
+
+    All three are one-dimensional (per Cartesian component) and have one entry
+    per halo. ``sigma_c`` and ``sigma_s`` are the standard deviations of the
+    Gaussian residual velocities of that halo's central and satellites about
+    its bulk velocity.
+    """
+
+    sigma_h: FloatArray
+    sigma_c: FloatArray
+    sigma_s: FloatArray
+
+
+@dataclass(frozen=True)
+class HaloDispersionVelocityBias:
+    """Velocity bias on a halo dispersion that is drawn once per halo.
+
+    Each halo gets one internal velocity dispersion ``sigma_h``, shared by its
+    central and its satellites, drawn from a lognormal distribution about a
+    median that depends on halo mass::
+
+        ln sigma_h ~ Normal(ln sigma_median(logM), scatter(logM)**2)
+        v_central   = v_halo + alpha_c * sigma_h * g
+        v_satellite = v_halo + alpha_s * sigma_h * g'
+
+    with ``g``, ``g'`` independent unit Gaussians per Cartesian component.
+    The median and the scatter are never calculated internally: they are
+    supplied by the caller, for example from an emulator of the simulations'
+    halo dispersions.
+
+    Parameters
+    ----------
+    sigma_median : callable
+        ``sigma_median(logM)``: the median one-dimensional halo dispersion in
+        the velocity unit of the catalogue, for an increasing array of
+        ``log10(M / (M_sun/h))``. Must be positive and finite.
+    scatter : float or callable
+        Standard deviation of ``ln sigma_h`` at fixed mass; a number or
+        ``scatter(logM)``. Zero gives every halo of a mass its median.
+    alpha_c, alpha_s : float or callable
+        Central and satellite velocity bias, numbers or functions of ``logM``.
+        The defaults, 0.14 and 0.9, are the values found for samples like
+        luminous red galaxies in a hydrodynamical simulation; they are free
+        parameters of the scheme.
+
+    Used by :func:`annyun.populate.populate_hod` through :meth:`sample`.
+    :meth:`evaluate` gives the mean residual variances at each mass, which is
+    what a halo model needs for second moments; :meth:`fourth_moment_ratio`
+    gives the factor by which the spread of ``sigma_h`` raises fourth moments.
+    """
+
+    sigma_median: MassVarianceFunction
+    scatter: float | MassVarianceFunction = 0.0
+    alpha_c: float | MassVarianceFunction = 0.14
+    alpha_s: float | MassVarianceFunction = 0.9
+
+    def __post_init__(self) -> None:
+        if not callable(self.sigma_median):
+            raise TypeError("sigma_median must be a function of logM")
+        for name in ("scatter", "alpha_c", "alpha_s"):
+            value = getattr(self, name)
+            if callable(value):
+                continue
+            value = float(value)
+            if not np.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and non-negative")
+            object.__setattr__(self, name, value)
+
+    def _on_masses(self, logM: ArrayLike) -> tuple[FloatArray, ...]:
+        """Median, scatter and the two biases for every entry of ``logM``.
+
+        The functions are called once, on the sorted distinct masses.
+        """
+        masses = np.asarray(logM, dtype=float)
+        if masses.ndim != 1 or masses.size == 0:
+            raise ValueError("logM must be a non-empty 1D array")
+        if not np.all(np.isfinite(masses)):
+            raise ValueError("logM must contain only finite values")
+        unique, inverse = np.unique(masses, return_inverse=True)
+        shape = unique.shape
+
+        def field(name: str) -> FloatArray:
+            value = getattr(self, name)
+            values = value(unique) if callable(value) else np.full(shape, value)
+            values = _as_field(name, values, shape)
+            if np.any(values < 0.0):
+                raise ValueError(f"{name} must be non-negative")
+            return values
+
+        median = field("sigma_median")
+        if np.any(median <= 0.0):
+            raise ValueError("sigma_median must be positive")
+        return (
+            median[inverse],
+            field("scatter")[inverse],
+            field("alpha_c")[inverse],
+            field("alpha_s")[inverse],
+        )
+
+    def sample(
+        self, *, logM: ArrayLike, rng: np.random.Generator
+    ) -> SampledHaloVelocityDispersions:
+        """Draw ``sigma_h`` for every halo (one normal deviate per halo)."""
+        median, scatter, alpha_c, alpha_s = self._on_masses(logM)
+        sigma_h = median * np.exp(scatter * rng.normal(size=median.size))
+        return SampledHaloVelocityDispersions(
+            sigma_h=sigma_h,
+            sigma_c=alpha_c * sigma_h,
+            sigma_s=alpha_s * sigma_h,
+        )
+
+    def mean_square_dispersion(self, *, logM: ArrayLike) -> FloatArray:
+        """``<sigma_h**2>`` at each mass: ``median**2 * exp(2 scatter**2)``."""
+        median, scatter, _, _ = self._on_masses(logM)
+        return median**2 * np.exp(2.0 * scatter**2)
+
+    def fourth_moment_ratio(self, *, logM: ArrayLike) -> FloatArray:
+        """``<sigma_h**4> / <sigma_h**2>**2`` at each mass: ``exp(4 scatter**2)``."""
+        _, scatter, _, _ = self._on_masses(logM)
+        return np.exp(4.0 * scatter**2)
+
+    def evaluate(self, *, logM: ArrayLike) -> GalaxyVelocityDispersions:
+        """Mean residual variances ``alpha**2 <sigma_h**2>`` on ``logM``."""
+        _, _, alpha_c, alpha_s = self._on_masses(logM)
+        mean_square = self.mean_square_dispersion(logM=logM)
+        return GalaxyVelocityDispersions(
+            sigma_c_sq=alpha_c**2 * mean_square,
+            sigma_s_sq=alpha_s**2 * mean_square,
+        )
+
+
 def validate_evaluated_halo_moments(
     moments: HaloPairMoments,
     *,

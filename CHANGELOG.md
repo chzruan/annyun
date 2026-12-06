@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- `HaloDispersionVelocityBias` (`annyun.velocity`): a velocity scheme for
+  mock galaxies in which every halo gets one internal velocity dispersion
+  `sigma_h`, drawn from a lognormal distribution about a median that depends
+  on halo mass, and its galaxies move about the halo's bulk velocity with
+  `alpha_c * sigma_h` (central) and `alpha_s * sigma_h` (satellites) per
+  component. The median and the scatter are functions supplied by the caller;
+  `alpha_c` and `alpha_s` are free, numbers or functions of mass, with the
+  defaults 0.14 and 0.9. `populate_hod` uses it through its `sample` method:
+  the draw comes after every position, so the galaxies' positions do not
+  depend on the velocity scheme, and the result carries `sigma_h` of each
+  galaxy's host. `evaluate`, `mean_square_dispersion` and
+  `fourth_moment_ratio` give what a halo model needs (2026-12-06).
+
 ### Changed
 
 - `BinnedHaloModel(unsupported_cells=...)` now defaults to
