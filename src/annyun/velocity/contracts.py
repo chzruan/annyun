@@ -393,6 +393,12 @@ class HaloDispersionVelocityBias:
         The defaults, 0.14 and 0.9, are the values found for samples like
         luminous red galaxies in a hydrodynamical simulation; they are free
         parameters of the scheme.
+    radial_shape : None or "jeans"
+        ``None`` (default): a satellite's dispersion does not depend on its
+        place in the halo. ``"jeans"``: it is ``alpha_s * sigma_h`` times the
+        Jeans shape ``S(r / R)`` of the halo (:mod:`annyun.jeans`: isotropic
+        orbits, unit mean square over the halo's satellites), so the
+        dispersion averaged over a halo's satellites is unchanged.
 
     Used by :func:`annyun.populate.populate_hod` through :meth:`sample`.
     :meth:`evaluate` gives the mean residual variances at each mass, which is
@@ -404,10 +410,13 @@ class HaloDispersionVelocityBias:
     scatter: float | MassVarianceFunction = 0.0
     alpha_c: float | MassVarianceFunction = 0.14
     alpha_s: float | MassVarianceFunction = 0.9
+    radial_shape: str | None = None
 
     def __post_init__(self) -> None:
         if not callable(self.sigma_median):
             raise TypeError("sigma_median must be a function of logM")
+        if self.radial_shape not in (None, "jeans"):
+            raise ValueError('radial_shape must be None or "jeans"')
         for name in ("scatter", "alpha_c", "alpha_s"):
             value = getattr(self, name)
             if callable(value):
@@ -459,6 +468,21 @@ class HaloDispersionVelocityBias:
             sigma_c=alpha_c * sigma_h,
             sigma_s=alpha_s * sigma_h,
         )
+
+    def satellite_shape(
+        self, *, x: ArrayLike, c: ArrayLike, eta: float = 1.0
+    ) -> FloatArray:
+        """Factor on a satellite's dispersion at ``x = r / R`` in a halo of concentration ``c``.
+
+        ``eta``: the satellites' concentration over the halo's. One everywhere
+        without a radial shape.
+        """
+        x = np.asarray(x, dtype=float)
+        if self.radial_shape is None:
+            return np.ones(x.shape)
+        from ..jeans import jeans_shape_sq
+
+        return np.sqrt(jeans_shape_sq(x, c, eta))
 
     def mean_square_dispersion(self, *, logM: ArrayLike) -> FloatArray:
         """``<sigma_h**2>`` at each mass: ``median**2 * exp(2 scatter**2)``."""

@@ -15,6 +15,9 @@ tracers inside ``R``; for other ``eta`` both are one-dimensional integrals, done
 ``jeans_shape_sq`` is the dispersion in units of that mean: a shape with unit mean square over the satellites of a
 halo. Multiplying a satellite's velocity dispersion by this shape makes it depend on the satellite's place in the halo
 without changing the dispersion averaged over the halo's satellites.
+
+The radii and the concentration may be arrays that broadcast against each other (one concentration per satellite, for
+example); ``eta`` is one number.
 """
 
 from __future__ import annotations
@@ -57,7 +60,8 @@ def _outer_integral_closed(y):
 def _grid_integral(eta):
     """F(y) = int_y^inf mu(t / eta) / (t^3 (1 + t)^2) dt on the logarithmic grid (t in tracer scale radii).
 
-    Kept for the last few values of ``eta``; the arrays returned must not be changed.
+    Kept for the last few values of ``eta``; the arrays returned must not be changed. Third array: the running integral
+    int_0^y t^2 F(t) dt on the same grid.
     """
     lo, hi, n = _GRID
     t = np.geomspace(lo, hi, n)
@@ -67,9 +71,11 @@ def _grid_integral(eta):
     steps = 0.5 * (integrand[1:] + integrand[:-1]) * dln
     tail = (np.log(hi / eta) + 0.25) / (4.0 * hi**4)             # beyond the grid: mu ~ ln, integrand ~ ln(t) / t^5
     values = np.concatenate([np.cumsum(steps[::-1])[::-1], [0.0]]) + tail
-    t.setflags(write=False)
-    values.setflags(write=False)
-    return t, values
+    integrand = t**3 * values                                     # t^2 F dt = t^3 F dln t
+    running = np.concatenate([[0.0], np.cumsum(0.5 * (integrand[1:] + integrand[:-1]) * dln)]) + lo**3 * values[0] / 3.0
+    for array in (t, values, running):
+        array.setflags(write=False)
+    return t, values, running
 
 
 def _outer_integral(y, eta):
@@ -77,7 +83,7 @@ def _outer_integral(y, eta):
     y = np.asarray(y, dtype=float)
     if eta == 1.0 and np.all(y >= _SERIES_BELOW):
         return _outer_integral_closed(y)
-    t, values = _grid_integral(float(eta))
+    t, values, _ = _grid_integral(float(eta))
     if np.any(y < t[0]) or np.any(y > t[-1]):
         raise ValueError("radius outside the range of the Jeans integral")
     out = np.exp(np.interp(np.log(y), np.log(t), np.log(values)))
@@ -89,8 +95,8 @@ def _outer_integral(y, eta):
 
 def _check(x, c, eta):
     x = np.asarray(x, dtype=float)
-    c, eta = float(c), float(eta)
-    if not (np.isfinite(c) and c > 0.0 and np.isfinite(eta) and eta > 0.0):
+    c, eta = np.asarray(c, dtype=float), float(eta)
+    if not (np.all(np.isfinite(c)) and np.all(c > 0.0) and np.isfinite(eta) and eta > 0.0):
         raise ValueError("the concentration and eta must be positive")
     if np.any(~np.isfinite(x)) or np.any(x <= 0.0):
         raise ValueError("radii must be positive and finite")
@@ -114,15 +120,15 @@ def nfw_jeans_mean_dispersion_sq(c, eta=1.0):
     if eta == 1.0:
         # int_0^c y^2 F(y) dy by parts: c^3 F(c) / 3 + [B(c) - B(0)] / 3, B(y) = -ln(1 + y) / (1 + y) - 1 / (2 (1 + y)^2)
         primitive = lambda y: -np.log1p(y) / (1.0 + y) - 0.5 / (1.0 + y) ** 2          # noqa: E731
-        integral = (c**3 * _outer_integral(np.array([c]), 1.0)[0] + primitive(c) - primitive(0.0)) / 3.0
-        return float(c / _mu(c) * integral / _mu(c))
-    t, values = _grid_integral(eta)
-    inside = t <= a
-    y = np.concatenate([t[inside], [a]])
-    f = np.concatenate([values[inside], [np.exp(np.interp(np.log(a), np.log(t), np.log(values)))]])
-    integrand = y**3 * f                                          # y^2 F(y) dy = y^3 F dln y
-    integral = np.sum(0.5 * (integrand[1:] + integrand[:-1]) * np.diff(np.log(y))) + t[0] ** 3 * values[0] / 3.0
-    return float(a / _mu(c) * integral / _mu(a))
+        integral = (c**3 * _outer_integral(c, 1.0) + primitive(c) - primitive(0.0)) / 3.0
+        mean = c / _mu(c) * integral / _mu(c)
+    else:
+        t, _, running = _grid_integral(eta)
+        if np.any(a < t[0]) or np.any(a > t[-1]):
+            raise ValueError("concentration outside the range of the Jeans integral")
+        integral = np.exp(np.interp(np.log(a), np.log(t), np.log(running)))
+        mean = a / _mu(c) * integral / _mu(a)
+    return float(mean) if np.ndim(mean) == 0 else mean
 
 
 def jeans_shape_sq(x, c, eta=1.0):

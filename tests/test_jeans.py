@@ -74,3 +74,15 @@ def test_refusals():
         nfw_jeans_dispersion_sq(np.array([0.0, 0.1]), 5.0)
     with pytest.raises(ValueError, match="positive"):
         jeans_shape_sq(np.array([0.1]), 5.0, eta=0.0)
+
+
+def test_one_concentration_per_radius():
+    radii = np.array([0.05, 0.3, 0.9, 0.5])
+    concentrations = np.array([4.0, 7.0, 10.0, 5.5])
+    for eta in (1.0, 0.7):
+        together = jeans_shape_sq(radii, concentrations, eta)
+        one_by_one = np.array([float(jeans_shape_sq(np.array([x]), c, eta)[0]) for x, c in zip(radii, concentrations)])
+        np.testing.assert_allclose(together, one_by_one, rtol=1e-12)
+        means = nfw_jeans_mean_dispersion_sq(concentrations, eta)
+        assert means.shape == (4,)
+        np.testing.assert_allclose(means, [nfw_jeans_mean_dispersion_sq(c, eta) for c in concentrations], rtol=1e-12)

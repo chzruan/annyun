@@ -48,7 +48,15 @@ def _mu(c):
 
 
 class NFWProfile(Profile):
-    def __init__(self, c_model="duffy08", halo_def="200m"):
+    """NFW profile of the satellites, cut at the halo radius.
+
+    ``concentration_bias`` (eta, default 1): the satellites' concentration
+    over the halo's, ``c_sat = eta * c(M)``. ``c_and_R`` returns the
+    satellites' concentration, which is what the profile, its transform and
+    the mock positions use; ``host_c_and_R`` returns the halo's own.
+    """
+
+    def __init__(self, c_model="duffy08", halo_def="200m", concentration_bias=1.0):
         if c_model not in _C_MODELS:
             raise ValueError(
                 f"unknown c_model {c_model!r}; expected one of {list(_C_MODELS)}"
@@ -57,14 +65,25 @@ class NFWProfile(Profile):
             raise ValueError(
                 f"unknown halo_def {halo_def!r}; expected '200m', '200c', or 'vir'"
             )
+        concentration_bias = float(concentration_bias)
+        if not np.isfinite(concentration_bias) or concentration_bias <= 0.0:
+            raise ValueError("concentration_bias must be positive and finite")
         self.c_model = c_model
         self.halo_def = halo_def
+        self.concentration_bias = concentration_bias
 
-    def c_and_R(self, logM, z, cosmo):
+    def host_c_and_R(self, logM, z, cosmo):
+        """The halo's own concentration and radius."""
         M = 10.0 ** np.asarray(logM)
         c = _C_MODELS[self.c_model](M, z, cosmo, self.halo_def)
         R = halo_radius(M, z, cosmo, halo_def=self.halo_def)
         return np.asarray(c), np.asarray(R)
+
+    def c_and_R(self, logM, z, cosmo):
+        """The satellites' concentration, ``concentration_bias`` times the halo's, and the halo radius."""
+        c, R = self.host_c_and_R(logM, z, cosmo)
+        # getattr: profiles saved before the parameter existed have none
+        return np.asarray(c) * getattr(self, "concentration_bias", 1.0), R
 
     def u_r(self, r, logM, z, cosmo):
         c, R = self.c_and_R(logM, z, cosmo)

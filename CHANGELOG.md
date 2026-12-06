@@ -17,6 +17,14 @@
   galaxy's host. `evaluate`, `mean_square_dispersion` and
   `fourth_moment_ratio` give what a halo model needs (2026-12-06).
 
+- Options of that scheme, all off by default (2026-12-06). `HaloDispersionVelocityBias(radial_shape="jeans")`: a
+  satellite's dispersion is `alpha_s * sigma_h` times the Jeans shape of its halo at its place (`annyun.jeans`,
+  isotropic orbits, unit mean square over the halo's satellites); `populate_hod` applies it per satellite without
+  drawing a random number, so positions, the centrals' velocities and the random sequence are unchanged.
+  `NFWProfile(concentration_bias=eta)`: satellites on an NFW profile of concentration `eta` times the halo's;
+  `c_and_R` returns the satellites' concentration and `host_c_and_R` the halo's own. `annyun.jeans` takes one
+  concentration per radius.
+
 ### Changed
 
 - `BinnedHaloModel(unsupported_cells=...)` now defaults to

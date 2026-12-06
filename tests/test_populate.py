@@ -547,3 +547,70 @@ def test_halo_dispersion_bias_means_and_validation(cosmo, profile, hod):
     out = populate_hod(empty, hod, profile, cosmo, z=0.25, box_size=1024.0,
                        rng=np.random.default_rng(0), velocity_dispersions=bias)
     assert out["sigma_h"].shape == (0,) and out["vx"].shape == (0,)
+
+
+# ---------------- the satellites' dispersion against radius, and their own concentration ----------------
+
+def test_populate_radial_shape_scales_each_satellite_and_nothing_else(cosmo, profile, hod):
+    from annyun.jeans import jeans_shape_sq
+    from annyun.velocity import HaloDispersionVelocityBias
+
+    halos = _moving_halos(6_000, 21, lo=13.2, hi=14.8)
+    flat = HaloDispersionVelocityBias(sigma_median=_median_dispersion, scatter=0.05)
+    shaped = HaloDispersionVelocityBias(sigma_median=_median_dispersion, scatter=0.05, radial_shape="jeans")
+    box = 1024.0
+    kwargs = dict(z=0.25, box_size=box)
+    a = populate_hod(halos, hod, profile, cosmo, rng=np.random.default_rng(8), velocity_dispersions=flat, **kwargs)
+    b = populate_hod(halos, hod, profile, cosmo, rng=np.random.default_rng(8), velocity_dispersions=shaped, **kwargs)
+    for key in ("x", "y", "z", "gtype", "host_idx", "sigma_h"):
+        np.testing.assert_array_equal(a[key], b[key])
+    central = a["gtype"] == 0
+    for key in ("vx", "vy", "vz"):
+        np.testing.assert_array_equal(a[key][central], b[key][central])
+    # every satellite's own velocity is the earlier one times the Jeans shape at its place
+    host = a["host_idx"][~central]
+    c, R = profile.c_and_R(np.log10(halos["Mtot"]), 0.25, cosmo)
+    offset = np.column_stack([a[k][~central] - halos[k][host] for k in ("x", "y", "z")])
+    offset = (offset + 0.5 * box) % box - 0.5 * box             # across the periodic boundary
+    x = np.linalg.norm(offset, axis=1) / R[host]
+    assert x.max() <= 1.0 + 1e-9 and x.size > 10_000
+    shape = np.sqrt(jeans_shape_sq(np.clip(x, 1e-6, 1.0), c[host]))
+    for key in ("vx", "vy", "vz"):
+        own_flat = a[key][~central] - halos[key][host]
+        own_shaped = b[key][~central] - halos[key][host]
+        np.testing.assert_allclose(own_shaped, own_flat * shape, rtol=1e-9, atol=1e-9)
+    assert np.mean(shape**2) == pytest.approx(1.0, abs=0.01)     # the mean over a halo's satellites is unchanged
+    with pytest.raises(ValueError, match='None or "jeans"'):
+        HaloDispersionVelocityBias(sigma_median=_median_dispersion, radial_shape="isothermal")
+
+
+def test_nfw_profile_with_its_own_satellite_concentration(cosmo, hod):
+    from annyun.velocity import HaloDispersionVelocityBias
+
+    log_mass = np.array([13.0, 14.0, 14.8])
+    plain, wide = NFWProfile("duffy08", "200m"), NFWProfile("duffy08", "200m", concentration_bias=0.5)
+    c, R = plain.c_and_R(log_mass, 0.25, cosmo)
+    c_wide, R_wide = wide.c_and_R(log_mass, 0.25, cosmo)
+    np.testing.assert_allclose(c_wide, 0.5 * c)
+    np.testing.assert_array_equal(R_wide, R)
+    np.testing.assert_array_equal(wide.host_c_and_R(log_mass, 0.25, cosmo)[0], c)
+    with pytest.raises(ValueError, match="concentration_bias must be positive"):
+        NFWProfile("duffy08", "200m", concentration_bias=0.0)
+    # satellites sit farther out, and with the Jeans shape their velocities use the halo's own concentration
+    halos = _moving_halos(4_000, 33, lo=13.6, hi=14.8)
+    bias = HaloDispersionVelocityBias(sigma_median=_median_dispersion, radial_shape="jeans")
+    box = 1024.0
+    kwargs = dict(z=0.25, box_size=box, velocity_dispersions=bias)
+    near = populate_hod(halos, hod, plain, cosmo, rng=np.random.default_rng(4), **kwargs)
+    far = populate_hod(halos, hod, wide, cosmo, rng=np.random.default_rng(4), **kwargs)
+
+    def scaled_radius(galaxies):
+        satellite = galaxies["gtype"] == 1
+        host = galaxies["host_idx"][satellite]
+        offset = np.column_stack([galaxies[k][satellite] - halos[k][host] for k in ("x", "y", "z")])
+        offset = (offset + 0.5 * box) % box - 0.5 * box
+        radius = plain.c_and_R(np.log10(halos["Mtot"]), 0.25, cosmo)[1]
+        return np.linalg.norm(offset, axis=1) / radius[host]
+
+    assert np.mean(scaled_radius(far)) > 1.05 * np.mean(scaled_radius(near))
+    assert np.isfinite(far["vx"]).all()
