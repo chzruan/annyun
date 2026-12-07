@@ -33,7 +33,9 @@ __all__ = [
     "jeans_shape_sq",
 ]
 
-_SERIES_BELOW = 0.02      # in scale radii: below this the closed form loses digits to cancellation
+# The closed form is a small difference of larger terms at both ends: it is used between these radii (in scale radii),
+# where it is good to 1e-8 or better, and the grid elsewhere (good to about 2e-6 everywhere).
+_CLOSED_FROM, _CLOSED_TO = 0.02, 50.0
 _GRID = (1.0e-7, 1.0e7, 28001)   # the logarithmic grid of the integrals, in tracer scale radii
 
 
@@ -48,7 +50,7 @@ def _dilog(z):
 
 
 def _outer_integral_closed(y):
-    """F(y) = int_y^inf mu(t) / (t^3 (1 + t)^2) dt, the closed form (accurate for y above ``_SERIES_BELOW``)."""
+    """F(y) = int_y^inf mu(t) / (t^3 (1 + t)^2) dt, the closed form (accurate between ``_CLOSED_FROM`` and ``_CLOSED_TO``)."""
     y = np.asarray(y, dtype=float)
     log1p = np.log1p(y)
     bracket = (np.pi**2 - np.log(y) - 1.0 / y - 1.0 / (1.0 + y) ** 2 - 6.0 / (1.0 + y)
@@ -69,7 +71,7 @@ def _grid_integral(eta):
     dln = np.log(t[1] / t[0])
     # Simpson-like accuracy is not needed: the integrand is smooth in ln t and the step is 1e-3
     steps = 0.5 * (integrand[1:] + integrand[:-1]) * dln
-    tail = (np.log(hi / eta) + 0.25) / (4.0 * hi**4)             # beyond the grid: mu ~ ln, integrand ~ ln(t) / t^5
+    tail = (np.log(hi / eta) - 0.75) / (4.0 * hi**4)             # beyond the grid: mu ~ ln(t / eta) - 1, integrand ~ mu / t^5
     values = np.concatenate([np.cumsum(steps[::-1])[::-1], [0.0]]) + tail
     integrand = t**3 * values                                     # t^2 F dt = t^3 F dln t
     running = np.concatenate([[0.0], np.cumsum(0.5 * (integrand[1:] + integrand[:-1]) * dln)]) + lo**3 * values[0] / 3.0
@@ -81,15 +83,15 @@ def _grid_integral(eta):
 def _outer_integral(y, eta):
     """F(y) for any ``eta``; the closed form where it is accurate and the tracers follow the mass."""
     y = np.asarray(y, dtype=float)
-    if eta == 1.0 and np.all(y >= _SERIES_BELOW):
+    closed = (y >= _CLOSED_FROM) & (y <= _CLOSED_TO) if eta == 1.0 else np.zeros(y.shape, bool)
+    if eta == 1.0 and np.all(closed):
         return _outer_integral_closed(y)
     t, values, _ = _grid_integral(float(eta))
     if np.any(y < t[0]) or np.any(y > t[-1]):
         raise ValueError("radius outside the range of the Jeans integral")
     out = np.exp(np.interp(np.log(y), np.log(t), np.log(values)))
     if eta == 1.0:
-        use = y >= _SERIES_BELOW
-        out = np.where(use, _outer_integral_closed(np.where(use, y, 1.0)), out)
+        out = np.where(closed, _outer_integral_closed(np.where(closed, y, 1.0)), out)
     return out
 
 

@@ -27,6 +27,7 @@ from .velocity import (
     combine_one_two_halo_channels,
     convolved_two_halo_velocity_moments,
     one_halo_velocity_moments,
+    refuse_radial_shape,
     require_provider_signature,
     two_halo_velocity_moments,
     validate_evaluated_dispersions,
@@ -708,6 +709,7 @@ class HaloModel:
                 "profile_geometry='convolved_fourth_order' requires all of "
                 "c30_h, c12_h, c40_h, c22_h, and c04_h"
             )
+        refuse_radial_shape(velocity_dispersions, "HaloModel")
         evaluated_dispersions = validate_evaluated_dispersions(
             velocity_dispersions.evaluate(logM=self.logM),
             shape=(self.logM.size,),

@@ -585,6 +585,7 @@ def test_populate_radial_shape_scales_each_satellite_and_nothing_else(cosmo, pro
 
 
 def test_nfw_profile_with_its_own_satellite_concentration(cosmo, hod):
+    from annyun.jeans import jeans_shape_sq
     from annyun.velocity import HaloDispersionVelocityBias
 
     log_mass = np.array([13.0, 14.0, 14.8])
@@ -613,4 +614,92 @@ def test_nfw_profile_with_its_own_satellite_concentration(cosmo, hod):
         return np.linalg.norm(offset, axis=1) / radius[host]
 
     assert np.mean(scaled_radius(far)) > 1.05 * np.mean(scaled_radius(near))
-    assert np.isfinite(far["vx"]).all()
+    # every satellite's own velocity: the one without the shape times the Jeans shape at its place, of tracers with half
+    # the concentration (eta = 0.5) in a halo of the halo's own concentration
+    flat = populate_hod(halos, hod, wide, cosmo, rng=np.random.default_rng(4), z=0.25, box_size=box,
+                        velocity_dispersions=HaloDispersionVelocityBias(sigma_median=_median_dispersion))
+    satellite = far["gtype"] == 1
+    host = far["host_idx"][satellite]
+    x = scaled_radius(far)
+    assert x.size > 5_000 and x.max() <= 1.0 + 1e-9
+    c_halo = plain.c_and_R(np.log10(halos["Mtot"]), 0.25, cosmo)[0]
+    shape = np.sqrt(jeans_shape_sq(np.clip(x, 1e-6, 1.0), c_halo[host], 0.5))
+    for key in ("vx", "vy", "vz"):
+        own_flat = flat[key][satellite] - halos[key][host]
+        own_shaped = far[key][satellite] - halos[key][host]
+        np.testing.assert_allclose(own_shaped, own_flat * shape, rtol=1e-9, atol=1e-9)
+    # the two wrong pairings (the satellites' concentration for the halo, with or without eta) differ by far more
+    wrong = np.sqrt(jeans_shape_sq(np.clip(x, 1e-6, 1.0), wide.c_and_R(np.log10(halos["Mtot"]), 0.25, cosmo)[0][host], 1.0))
+    assert np.max(np.abs(wrong / shape - 1.0)) > 0.05
+    assert np.mean(shape**2) == pytest.approx(1.0, abs=0.01)     # unit mean square over these satellites too
+    # a satellite concentration below one is outside the range of the radius sampler
+    with pytest.raises(ValueError, match="below one"):
+        populate_hod(halos, hod, NFWProfile("duffy08", "200m", concentration_bias=0.1), cosmo,
+                     rng=np.random.default_rng(4), **kwargs)
+
+
+def test_populate_base_scheme_reproduces_stored_numbers(cosmo, profile, hod):
+    """The base scheme with a fixed seed against numbers stored from the commit that made the first catalogues.
+
+    Guards the order and the number of the random draws: mock catalogues must stay reproducible.
+    """
+    from annyun.velocity import HaloDispersionVelocityBias
+
+    bias = HaloDispersionVelocityBias(
+        sigma_median=_median_dispersion,
+        scatter=lambda value: 0.04 + 0.02 * (np.asarray(value) - 13.0),
+        alpha_c=0.14,
+        alpha_s=lambda value: 0.9 + 0.1 * (np.asarray(value) - 13.5),
+    )
+    galaxies = populate_hod(_moving_halos(500, 99), hod, profile, cosmo, z=0.25, box_size=1024.0,
+                            rng=np.random.default_rng(20261207), velocity_dispersions=bias)
+    index = np.array([0, 7, 100, 333, galaxies["x"].size - 1])
+    assert galaxies["x"].size == 1355 and int((galaxies["gtype"] == 1).sum()) == 863
+    np.testing.assert_array_equal(galaxies["host_idx"][index], [1, 9, 108, 341, 499])
+    np.testing.assert_array_equal(galaxies["gtype"][index], [0, 0, 0, 0, 1])
+    stored = {
+        "x": ([578.653830947316, 624.6994002119036, 783.4791296348762, 979.6684267280566, 38.0639395021564],
+              704844.0526186423),
+        "vx": ([297.06088404534285, -407.88878980024805, 298.7186505918595, 464.78309028426423, -201.02956675692246],
+               -35081.89335794562),
+        "vz": ([-250.29129334227895, 157.42831668083406, -11.83832138982065, 239.7862589378057, -864.1118197812417],
+               33918.43791779633),
+        "sigma_h": ([137.50077233151893, 156.51240906643207, 197.7434462616689, 374.6526377303559, 579.3230742720076],
+                    549643.5732876337),
+    }
+    for key, (values, total) in stored.items():
+        np.testing.assert_allclose(galaxies[key][index], values, rtol=1e-11)
+        np.testing.assert_allclose(np.sum(galaxies[key]), total, rtol=1e-10)
+
+
+def test_populate_mass_dependent_bias_and_scatter(cosmo, profile, hod):
+    from annyun.velocity import HaloDispersionVelocityBias
+
+    halos = _moving_halos(8_000, 17, lo=13.0, hi=14.8)
+    alpha_s = lambda value: 0.9 + 0.2 * (np.asarray(value) - 13.5)           # noqa: E731
+    scatter = lambda value: 0.05 + 0.1 * (np.asarray(value) - 13.0)          # noqa: E731
+    bias = HaloDispersionVelocityBias(sigma_median=_median_dispersion, scatter=scatter, alpha_c=0.2, alpha_s=alpha_s)
+    galaxies = populate_hod(halos, hod, profile, cosmo, z=0.25, box_size=1024.0,
+                            rng=np.random.default_rng(5), velocity_dispersions=bias)
+    host = galaxies["host_idx"]
+    log_mass = np.log10(halos["Mtot"][host])
+    own = np.column_stack([galaxies[k] - halos[k][host] for k in ("vx", "vy", "vz")]) / galaxies["sigma_h"][:, None]
+    satellite = galaxies["gtype"] == 1
+    for lo, hi in ((13.0, 13.6), (13.6, 14.2), (14.2, 14.8)):
+        use = satellite & (log_mass >= lo) & (log_mass < hi)
+        assert use.sum() > 800
+        np.testing.assert_allclose(np.mean(own[use] ** 2), np.mean(alpha_s(log_mass[use]) ** 2), rtol=0.06)
+        # one dispersion per occupied halo: its log about the median has the scatter of that mass
+        _, first = np.unique(host[use], return_index=True)
+        ratio = np.log(galaxies["sigma_h"][use][first] / _median_dispersion(log_mass[use][first]))
+        np.testing.assert_allclose(np.std(ratio / scatter(log_mass[use][first])), 1.0, rtol=0.1)
+
+
+def test_halo_models_refuse_a_radial_shape(cosmo, profile, hod):
+    from annyun.velocity import HaloDispersionVelocityBias, refuse_radial_shape
+
+    shaped = HaloDispersionVelocityBias(sigma_median=_median_dispersion, radial_shape="jeans")
+    refuse_radial_shape(HaloDispersionVelocityBias(sigma_median=_median_dispersion), "a model")
+    refuse_radial_shape(object(), "a model")                      # providers without the attribute pass
+    with pytest.raises(NotImplementedError, match="one velocity variance per mass"):
+        refuse_radial_shape(shaped, "HaloModel")

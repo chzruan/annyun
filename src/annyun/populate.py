@@ -155,6 +155,10 @@ def populate_hod(
         c_per_halo, R_per_halo = profile.c_and_R(logM, z, cosmo)
         c_per_sat = c_per_halo[sat_host]
         R_per_sat = R_per_halo[sat_host]
+        if np.any(c_per_sat < 1.0):
+            # the fixed number of steps of the radius sampler does not always converge there (errors of 1e-3 in the
+            # enclosed fraction); reached only by a strong concentration_bias in very massive haloes
+            raise ValueError("satellite concentrations below one are outside the range of the radius sampler")
 
         u = rng.uniform(size=n_sat_total)
         r = sample_nfw_radius(u, c_per_sat, R_per_sat)

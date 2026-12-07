@@ -390,9 +390,9 @@ class HaloDispersionVelocityBias:
         ``scatter(logM)``. Zero gives every halo of a mass its median.
     alpha_c, alpha_s : float or callable
         Central and satellite velocity bias, numbers or functions of ``logM``.
-        The defaults, 0.14 and 0.9, are the values found for samples like
-        luminous red galaxies in a hydrodynamical simulation; they are free
-        parameters of the scheme.
+        The defaults, 0.14 and 0.9, lie in the range that hydrodynamical
+        simulations give for samples like luminous red galaxies; they are
+        free parameters of the scheme.
     radial_shape : None or "jeans"
         ``None`` (default): a satellite's dispersion does not depend on its
         place in the halo. ``"jeans"``: it is ``alpha_s * sigma_h`` times the
@@ -401,9 +401,36 @@ class HaloDispersionVelocityBias:
         dispersion averaged over a halo's satellites is unchanged.
 
     Used by :func:`annyun.populate.populate_hod` through :meth:`sample`.
-    :meth:`evaluate` gives the mean residual variances at each mass, which is
-    what a halo model needs for second moments; :meth:`fourth_moment_ratio`
-    gives the factor by which the spread of ``sigma_h`` raises fourth moments.
+
+    Notes
+    -----
+    ``sigma_median`` and ``scatter`` are called for every halo handed to
+    :func:`~annyun.populate.populate_hod`, also for haloes that end up with no
+    galaxy: they must be defined over the whole mass range of the catalogue.
+    One normal deviate is drawn per halo, with zero scatter too, so the
+    sequence of random numbers does not depend on the scatter.
+
+    For a model of pairwise velocities :meth:`evaluate` gives only the
+    residual variances averaged over the haloes of a mass (and over a halo's
+    satellites). That is enough for the two-halo second moments, and for the
+    one-halo second moments without a radial shape. It is not enough for:
+
+    - fourth moments: with a scatter, the haloes of one mass have different
+      dispersions and ``<sigma_h**4>`` exceeds ``<sigma_h**2>**2`` by
+      :meth:`fourth_moment_ratio`, which a model must apply itself;
+    - the radial shape: one-halo pairs at a given separation select satellites
+      at particular radii, so their dispersion is not the halo average.
+
+    annyun's own halo models (:class:`annyun.halo_model.HaloModel` and the
+    binned model) treat every galaxy of a mass as Gaussian with one variance.
+    They refuse a scheme with a radial shape, and with a scatter their fourth
+    moments lack the factor :meth:`fourth_moment_ratio`.
+
+    With satellites of their own concentration (``eta`` in
+    :meth:`satellite_shape`) the shape is still normalised to unit mean square
+    over the satellites. The Jeans equation alone would make less concentrated
+    satellites hotter on average; here that is left to ``alpha_s``, which keeps
+    its meaning as the satellites' rms velocity in units of ``sigma_h``.
     """
 
     sigma_median: MassVarianceFunction
@@ -495,12 +522,29 @@ class HaloDispersionVelocityBias:
         return np.exp(4.0 * scatter**2)
 
     def evaluate(self, *, logM: ArrayLike) -> GalaxyVelocityDispersions:
-        """Mean residual variances ``alpha**2 <sigma_h**2>`` on ``logM``."""
+        """Residual variances ``alpha**2 <sigma_h**2>`` on ``logM``.
+
+        Averages over the haloes of each mass and over a halo's satellites
+        (see the class notes for what they do not describe).
+        """
         _, _, alpha_c, alpha_s = self._on_masses(logM)
         mean_square = self.mean_square_dispersion(logM=logM)
         return GalaxyVelocityDispersions(
             sigma_c_sq=alpha_c**2 * mean_square,
             sigma_s_sq=alpha_s**2 * mean_square,
+        )
+
+
+def refuse_radial_shape(provider: object, model: str) -> None:
+    """Raise if a velocity scheme makes the satellites' dispersion depend on radius.
+
+    For models that describe every galaxy of a mass by one variance.
+    """
+    if getattr(provider, "radial_shape", None) is not None:
+        raise NotImplementedError(
+            f"{model} takes one velocity variance per mass: a scheme with "
+            f"radial_shape={provider.radial_shape!r} is outside it "
+            "(its one-halo pairs depend on where the satellites are)"
         )
 
 

@@ -67,6 +67,16 @@ def test_known_values_and_the_join_of_the_two_evaluations():
     assert slope == pytest.approx(expected_slope, abs=2e-3)
 
 
+def test_far_beyond_the_halo_radius():
+    # the closed form loses its digits at large radii (a small difference of large terms): the tabulated integral takes
+    # over at 50 scale radii, and the two meet there
+    c = 10.0
+    for x in (4.0, 4.99, 5.01, 10.0, 100.0, 1000.0):
+        assert float(nfw_jeans_dispersion_sq(np.array([x]), c)[0]) == pytest.approx(_direct(x, c, 1.0), rel=1e-5)
+    radii = np.array([4.0, 4.9, 5.1, 30.0, 300.0])                   # a mixed array, on both sides of the switch
+    np.testing.assert_allclose(nfw_jeans_dispersion_sq(radii, c), [_direct(x, c, 1.0) for x in radii], rtol=1e-5)
+
+
 def test_refusals():
     with pytest.raises(ValueError, match="positive"):
         nfw_jeans_dispersion_sq(np.array([0.1]), -1.0)

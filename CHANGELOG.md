@@ -14,8 +14,10 @@
   defaults 0.14 and 0.9. `populate_hod` uses it through its `sample` method:
   the draw comes after every position, so the galaxies' positions do not
   depend on the velocity scheme, and the result carries `sigma_h` of each
-  galaxy's host. `evaluate`, `mean_square_dispersion` and
-  `fourth_moment_ratio` give what a halo model needs (2026-12-06).
+  galaxy's host. For a model, `evaluate` gives the residual variances
+  averaged over the haloes of a mass, and `fourth_moment_ratio` the factor
+  `<sigma_h^4> / <sigma_h^2>^2` that the scatter puts on fourth moments;
+  annyun's own halo models do not apply that factor (2026-12-06).
 
 - Options of that scheme, all off by default (2026-12-06). `HaloDispersionVelocityBias(radial_shape="jeans")`: a
   satellite's dispersion is `alpha_s * sigma_h` times the Jeans shape of its halo at its place (`annyun.jeans`,
@@ -24,6 +26,13 @@
   `NFWProfile(concentration_bias=eta)`: satellites on an NFW profile of concentration `eta` times the halo's;
   `c_and_R` returns the satellites' concentration and `host_c_and_R` the halo's own. `annyun.jeans` takes one
   concentration per radius.
+
+- After a review of these additions (2026-12-07): `annyun.jeans` uses its closed form only up to 50 scale radii and
+  the tabulated integral beyond (the closed form lost its digits far outside the halo: 0.75 per cent high at 100
+  halo radii for a concentration of 10, wrong by a large factor at 1000; satellites, inside the halo radius, were
+  never affected); `HaloModel` and the binned model refuse a velocity scheme with a radial shape, which their one
+  variance per mass cannot describe; `populate_hod` refuses satellite concentrations below one, where the radius
+  sampler does not always converge; a test with stored numbers fixes the random sequence of the base scheme.
 
 ### Changed
 
