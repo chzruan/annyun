@@ -103,6 +103,7 @@ from .velocity import (
     isotropic_gaussian_pair_densities,
     moments_from_densities,
     raw_to_central_moments,
+    refuse_radial_shape,
     require_provider_signature,
     validate_variance,
 )
@@ -867,6 +868,7 @@ class BinnedHaloModel:
         if provider is None or isinstance(provider, PerBinVelocityDispersions):
             return None
         require_provider_signature(provider, "dispersions", ("logM",))
+        refuse_radial_shape(provider, "the binned halo model")
         evaluated = provider.evaluate(logM=self._nodes)
         if not isinstance(evaluated, GalaxyVelocityDispersions):
             raise TypeError(
@@ -897,6 +899,7 @@ class BinnedHaloModel:
             midpoints = 0.5 * (
                 self.inputs.binning.edges[:-1] + self.inputs.binning.edges[1:]
             )
+            refuse_radial_shape(provider, "the binned halo model")
             evaluated = provider.evaluate(logM=midpoints)
             sigma_c = validate_variance(
                 "sigma_c_sq", np.asarray(evaluated.sigma_c_sq, dtype=float), self.tolerance

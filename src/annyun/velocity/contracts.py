@@ -345,6 +345,209 @@ class GaussianVelocityBias:
             sigma_c_sq=(self.alpha_c * sigma_vir) ** 2,
             sigma_s_sq=(self.alpha_s * sigma_vir) ** 2,
         )
+
+
+@dataclass(frozen=True)
+class SampledHaloVelocityDispersions:
+    """One draw per halo: its own dispersion and the residual dispersions of its galaxies.
+
+    All three are one-dimensional (per Cartesian component) and have one entry
+    per halo. ``sigma_c`` and ``sigma_s`` are the standard deviations of the
+    Gaussian residual velocities of that halo's central and satellites about
+    its bulk velocity.
+    """
+
+    sigma_h: FloatArray
+    sigma_c: FloatArray
+    sigma_s: FloatArray
+
+
+@dataclass(frozen=True)
+class HaloDispersionVelocityBias:
+    """Velocity bias on a halo dispersion that is drawn once per halo.
+
+    Each halo gets one internal velocity dispersion ``sigma_h``, shared by its
+    central and its satellites, drawn from a lognormal distribution about a
+    median that depends on halo mass::
+
+        ln sigma_h ~ Normal(ln sigma_median(logM), scatter(logM)**2)
+        v_central   = v_halo + alpha_c * sigma_h * g
+        v_satellite = v_halo + alpha_s * sigma_h * g'
+
+    with ``g``, ``g'`` independent unit Gaussians per Cartesian component.
+    The median and the scatter are never calculated internally: they are
+    supplied by the caller, for example from an emulator of the simulations'
+    halo dispersions.
+
+    Parameters
+    ----------
+    sigma_median : callable
+        ``sigma_median(logM)``: the median one-dimensional halo dispersion in
+        the velocity unit of the catalogue, for an increasing array of
+        ``log10(M / (M_sun/h))``. Must be positive and finite.
+    scatter : float or callable
+        Standard deviation of ``ln sigma_h`` at fixed mass; a number or
+        ``scatter(logM)``. Zero gives every halo of a mass its median.
+    alpha_c, alpha_s : float or callable
+        Central and satellite velocity bias, numbers or functions of ``logM``.
+        The defaults, 0.14 and 0.9, lie in the range that hydrodynamical
+        simulations give for samples like luminous red galaxies; they are
+        free parameters of the scheme.
+    radial_shape : None or "jeans"
+        ``None`` (default): a satellite's dispersion does not depend on its
+        place in the halo. ``"jeans"``: it is ``alpha_s * sigma_h`` times the
+        Jeans shape ``S(r / R)`` of the halo (:mod:`annyun.jeans`: isotropic
+        orbits, unit mean square over the halo's satellites), so the
+        dispersion averaged over a halo's satellites is unchanged.
+
+    Used by :func:`annyun.populate.populate_hod` through :meth:`sample`.
+
+    Notes
+    -----
+    ``sigma_median`` and ``scatter`` are called for every halo handed to
+    :func:`~annyun.populate.populate_hod`, also for haloes that end up with no
+    galaxy: they must be defined over the whole mass range of the catalogue.
+    One normal deviate is drawn per halo, with zero scatter too, so the
+    sequence of random numbers does not depend on the scatter.
+
+    For a model of pairwise velocities :meth:`evaluate` gives only the
+    residual variances averaged over the haloes of a mass (and over a halo's
+    satellites). That is enough for the two-halo second moments, and for the
+    one-halo second moments without a radial shape. It is not enough for:
+
+    - fourth moments: with a scatter, the haloes of one mass have different
+      dispersions and ``<sigma_h**4>`` exceeds ``<sigma_h**2>**2`` by
+      :meth:`fourth_moment_ratio`, which a model must apply itself;
+    - the radial shape: one-halo pairs at a given separation select satellites
+      at particular radii, so their dispersion is not the halo average.
+
+    annyun's own halo models (:class:`annyun.halo_model.HaloModel` and the
+    binned model) treat every galaxy of a mass as Gaussian with one variance.
+    They refuse a scheme with a radial shape, and with a scatter their fourth
+    moments lack the factor :meth:`fourth_moment_ratio`.
+
+    With satellites of their own concentration (``eta`` in
+    :meth:`satellite_shape`) the shape is still normalised to unit mean square
+    over the satellites. The Jeans equation alone would make less concentrated
+    satellites hotter on average; here that is left to ``alpha_s``, which keeps
+    its meaning as the satellites' rms velocity in units of ``sigma_h``.
+    """
+
+    sigma_median: MassVarianceFunction
+    scatter: float | MassVarianceFunction = 0.0
+    alpha_c: float | MassVarianceFunction = 0.14
+    alpha_s: float | MassVarianceFunction = 0.9
+    radial_shape: str | None = None
+
+    def __post_init__(self) -> None:
+        if not callable(self.sigma_median):
+            raise TypeError("sigma_median must be a function of logM")
+        if self.radial_shape not in (None, "jeans"):
+            raise ValueError('radial_shape must be None or "jeans"')
+        for name in ("scatter", "alpha_c", "alpha_s"):
+            value = getattr(self, name)
+            if callable(value):
+                continue
+            value = float(value)
+            if not np.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and non-negative")
+            object.__setattr__(self, name, value)
+
+    def _on_masses(self, logM: ArrayLike) -> tuple[FloatArray, ...]:
+        """Median, scatter and the two biases for every entry of ``logM``.
+
+        The functions are called once, on the sorted distinct masses.
+        """
+        masses = np.asarray(logM, dtype=float)
+        if masses.ndim != 1 or masses.size == 0:
+            raise ValueError("logM must be a non-empty 1D array")
+        if not np.all(np.isfinite(masses)):
+            raise ValueError("logM must contain only finite values")
+        unique, inverse = np.unique(masses, return_inverse=True)
+        shape = unique.shape
+
+        def field(name: str) -> FloatArray:
+            value = getattr(self, name)
+            values = value(unique) if callable(value) else np.full(shape, value)
+            values = _as_field(name, values, shape)
+            if np.any(values < 0.0):
+                raise ValueError(f"{name} must be non-negative")
+            return values
+
+        median = field("sigma_median")
+        if np.any(median <= 0.0):
+            raise ValueError("sigma_median must be positive")
+        return (
+            median[inverse],
+            field("scatter")[inverse],
+            field("alpha_c")[inverse],
+            field("alpha_s")[inverse],
+        )
+
+    def sample(
+        self, *, logM: ArrayLike, rng: np.random.Generator
+    ) -> SampledHaloVelocityDispersions:
+        """Draw ``sigma_h`` for every halo (one normal deviate per halo)."""
+        median, scatter, alpha_c, alpha_s = self._on_masses(logM)
+        sigma_h = median * np.exp(scatter * rng.normal(size=median.size))
+        return SampledHaloVelocityDispersions(
+            sigma_h=sigma_h,
+            sigma_c=alpha_c * sigma_h,
+            sigma_s=alpha_s * sigma_h,
+        )
+
+    def satellite_shape(
+        self, *, x: ArrayLike, c: ArrayLike, eta: float = 1.0
+    ) -> FloatArray:
+        """Factor on a satellite's dispersion at ``x = r / R`` in a halo of concentration ``c``.
+
+        ``eta``: the satellites' concentration over the halo's. One everywhere
+        without a radial shape.
+        """
+        x = np.asarray(x, dtype=float)
+        if self.radial_shape is None:
+            return np.ones(x.shape)
+        from ..jeans import jeans_shape_sq
+
+        return np.sqrt(jeans_shape_sq(x, c, eta))
+
+    def mean_square_dispersion(self, *, logM: ArrayLike) -> FloatArray:
+        """``<sigma_h**2>`` at each mass: ``median**2 * exp(2 scatter**2)``."""
+        median, scatter, _, _ = self._on_masses(logM)
+        return median**2 * np.exp(2.0 * scatter**2)
+
+    def fourth_moment_ratio(self, *, logM: ArrayLike) -> FloatArray:
+        """``<sigma_h**4> / <sigma_h**2>**2`` at each mass: ``exp(4 scatter**2)``."""
+        _, scatter, _, _ = self._on_masses(logM)
+        return np.exp(4.0 * scatter**2)
+
+    def evaluate(self, *, logM: ArrayLike) -> GalaxyVelocityDispersions:
+        """Residual variances ``alpha**2 <sigma_h**2>`` on ``logM``.
+
+        Averages over the haloes of each mass and over a halo's satellites
+        (see the class notes for what they do not describe).
+        """
+        _, _, alpha_c, alpha_s = self._on_masses(logM)
+        mean_square = self.mean_square_dispersion(logM=logM)
+        return GalaxyVelocityDispersions(
+            sigma_c_sq=alpha_c**2 * mean_square,
+            sigma_s_sq=alpha_s**2 * mean_square,
+        )
+
+
+def refuse_radial_shape(provider: object, model: str) -> None:
+    """Raise if a velocity scheme makes the satellites' dispersion depend on radius.
+
+    For models that describe every galaxy of a mass by one variance.
+    """
+    if getattr(provider, "radial_shape", None) is not None:
+        raise NotImplementedError(
+            f"{model} takes one velocity variance per mass: a scheme with "
+            f"radial_shape={provider.radial_shape!r} is outside it "
+            "(its one-halo pairs depend on where the satellites are)"
+        )
+
+
 def validate_evaluated_halo_moments(
     moments: HaloPairMoments,
     *,

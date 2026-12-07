@@ -53,7 +53,11 @@ def populate_hod(
         host bulk velocity plus an independent, zero-mean, isotropic Gaussian
         residual. The provider is evaluated on the sorted unique halo masses;
         tabulated providers therefore require that exact grid and never
-        interpolate silently.
+        interpolate silently. A provider with a ``sample(logM=, rng=)``
+        method (:class:`annyun.velocity.HaloDispersionVelocityBias`) instead
+        draws one dispersion per halo, shared by its central and satellites;
+        the draw is made after every position, so the positions do not depend
+        on the velocity scheme.
 
     Notes
     -----
@@ -73,6 +77,9 @@ def populate_hod(
         'vx', 'vy', 'vz' : optional
             Galaxy velocities, returned exactly when
             ``velocity_dispersions`` is supplied.
+        'sigma_h' : optional
+            The drawn one-dimensional dispersion of each galaxy's host halo,
+            returned exactly when the provider draws one per halo.
     """
     if not isinstance(hod, HOD):
         raise TypeError("hod must be an annyun.HOD instance")
@@ -99,6 +106,8 @@ def populate_hod(
         }
         if velocity_dispersions is not None:
             empty.update(vx=np.zeros(0), vy=np.zeros(0), vz=np.zeros(0))
+            if callable(getattr(velocity_dispersions, "sample", None)):
+                empty.update(sigma_h=np.zeros(0))
         return empty
 
     logM = np.log10(M)
@@ -146,6 +155,10 @@ def populate_hod(
         c_per_halo, R_per_halo = profile.c_and_R(logM, z, cosmo)
         c_per_sat = c_per_halo[sat_host]
         R_per_sat = R_per_halo[sat_host]
+        if np.any(c_per_sat < 1.0):
+            # the fixed number of steps of the radius sampler does not always converge there (errors of 1e-3 in the
+            # enclosed fraction); reached only by a strong concentration_bias in very massive haloes
+            raise ValueError("satellite concentrations below one are outside the range of the radius sampler")
 
         u = rng.uniform(size=n_sat_total)
         r = sample_nfw_radius(u, c_per_sat, R_per_sat)
@@ -180,6 +193,8 @@ def populate_hod(
     ])
 
     out_velocity = None
+    out_sigma_h = None
+    satellite_shape = None
     if velocity_dispersions is not None:
         from .velocity import (
             GalaxyVelocityDispersionProvider,
@@ -210,26 +225,70 @@ def populate_hod(
         if not np.all(np.isfinite(velocity_halo)):
             raise ValueError("halo vx, vy, and vz must be finite")
 
-        unique_logM, inverse = np.unique(logM, return_inverse=True)
-        evaluated = velocity_dispersions.evaluate(logM=unique_logM)
-        evaluated = validate_evaluated_dispersions(
-            evaluated,
-            shape=unique_logM.shape,
-            tolerance=1.0e-12,
-        )
-        if np.any(evaluated.sigma_c_sq < 0.0) or np.any(
-            evaluated.sigma_s_sq < 0.0
-        ):
-            raise ValueError(
-                "mock velocity variances must be non-negative; even "
-                "roundoff-level negative values cannot be sampled"
+        sample = getattr(velocity_dispersions, "sample", None)
+        if callable(sample):
+            # one dispersion per halo, drawn after every position
+            drawn = sample(logM=logM, rng=rng)
+            fields = {}
+            for name in ("sigma_h", "sigma_c", "sigma_s"):
+                values = np.asarray(getattr(drawn, name), dtype=float)
+                if values.shape != (n_h,):
+                    raise ValueError(
+                        f"sampled {name} has shape {values.shape}; "
+                        f"expected ({n_h},)"
+                    )
+                if not np.all(np.isfinite(values)) or np.any(values < 0.0):
+                    raise ValueError(
+                        f"sampled {name} must be finite and non-negative"
+                    )
+                fields[name] = values
+            sigma_c, sigma_s = fields["sigma_c"], fields["sigma_s"]
+            out_sigma_h = np.concatenate(
+                [fields["sigma_h"][central_host], fields["sigma_h"][sat_host]]
             )
-        sigma_c = np.sqrt(evaluated.sigma_c_sq[inverse])
-        sigma_s = np.sqrt(evaluated.sigma_s_sq[inverse])
+            shape_of = getattr(velocity_dispersions, "satellite_shape", None)
+            if callable(shape_of) and n_sat_total > 0:
+                # the satellites' dispersion against their place in the halo;
+                # no random number is drawn for it
+                eta = float(getattr(profile, "concentration_bias", 1.0))
+                satellite_shape = np.asarray(
+                    shape_of(
+                        x=np.clip(r / R_per_sat, 1.0e-6, 1.0),
+                        c=c_per_sat / eta,
+                        eta=eta,
+                    ),
+                    dtype=float,
+                )
+                if satellite_shape.shape != (n_sat_total,) or not np.all(
+                    np.isfinite(satellite_shape)
+                ) or np.any(satellite_shape < 0.0):
+                    raise ValueError(
+                        "the satellites' radial shape must be finite and "
+                        "non-negative, one value per satellite"
+                    )
+        else:
+            unique_logM, inverse = np.unique(logM, return_inverse=True)
+            evaluated = velocity_dispersions.evaluate(logM=unique_logM)
+            evaluated = validate_evaluated_dispersions(
+                evaluated,
+                shape=unique_logM.shape,
+                tolerance=1.0e-12,
+            )
+            if np.any(evaluated.sigma_c_sq < 0.0) or np.any(
+                evaluated.sigma_s_sq < 0.0
+            ):
+                raise ValueError(
+                    "mock velocity variances must be non-negative; even "
+                    "roundoff-level negative values cannot be sampled"
+                )
+            sigma_c = np.sqrt(evaluated.sigma_c_sq[inverse])
+            sigma_s = np.sqrt(evaluated.sigma_s_sq[inverse])
         central_residual = rng.normal(size=(central_host.size, 3))
         central_residual *= sigma_c[central_host, None]
         satellite_residual = rng.normal(size=(n_sat_total, 3))
         satellite_residual *= sigma_s[sat_host, None]
+        if satellite_shape is not None:
+            satellite_residual *= satellite_shape[:, None]
         out_velocity = np.concatenate(
             [
                 velocity_halo[central_host] + central_residual,
@@ -256,4 +315,6 @@ def populate_hod(
             vy=out_velocity[:, 1],
             vz=out_velocity[:, 2],
         )
+    if out_sigma_h is not None:
+        result["sigma_h"] = out_sigma_h
     return result
