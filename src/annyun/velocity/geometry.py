@@ -32,6 +32,7 @@ from ..profile_geometry import (
     close_compact_support,
 )
 from ._algebra import (
+    PLACE_DEPENDENT_RESIDUAL_MODEL,
     RawVelocityMoments,
     _as_1d_grid,
     _as_field,
@@ -45,7 +46,11 @@ from .contracts import (
     validate_evaluated_dispersions,
     validate_evaluated_halo_moments,
 )
-from .integration import _host_center_two_halo_channel
+from .integration import (
+    _host_center_two_halo_channel,
+    _pair_fourth_excess,
+    _validate_fourth_excess,
+)
 from .results import (
     OrderedPairVelocityMoments,
     PairwiseVelocityMoments,
@@ -461,6 +466,7 @@ def _integrate_finite_offset_pair(
     residual_variance: float,
     tolerance: float,
     context: str,
+    fourth_excess: float | None = None,
 ) -> dict[str, FloatArray]:
     xi = _validate_conditional_source("xi", xi, source_r, context)
     moment_fields = _halo_moment_fields(halo_moments)
@@ -511,7 +517,7 @@ def _integrate_finite_offset_pair(
             active_y=geometry.active_y,
         )
 
-    raw = dress_with_isotropic_residual(conditional, residual_variance)
+    raw = dress_with_isotropic_residual(conditional, residual_variance, fourth_excess)
     rotated = _rotate_axisymmetric_raw_moments(
         raw,
         geometry.gamma,
@@ -538,6 +544,7 @@ def _delta_offset_pair_fields(
     tolerance: float,
     context: str,
     log_source_r: FloatArray | None = None,
+    fourth_excess: float | None = None,
 ) -> dict[str, FloatArray]:
     pair_factor, conditional = _interpolate_conditional_fields(
         R=r,
@@ -548,7 +555,7 @@ def _delta_offset_pair_fields(
         context=context,
         log_source_r=log_source_r,
     )
-    raw = dress_with_isotropic_residual(conditional, residual_variance)
+    raw = dress_with_isotropic_residual(conditional, residual_variance, fourth_excess)
     output = {"D": pair_factor}
     raw_names = ("m10", "m20", "m02")
     if raw.has_higher_order:
@@ -575,6 +582,7 @@ def convolved_two_halo_velocity_moments(
     radius_chunk_size: int = 4,
     mass_chunk_size: int | None = None,
     maximum_moment_order: int = 2,
+    satellite_fourth_excess: ArrayLike | None = None,
 ) -> OrderedPairVelocityMoments:
     """Reference finite-profile quadrature through second or fourth order.
 
@@ -583,6 +591,10 @@ def convolved_two_halo_velocity_moments(
     chunks bound temporary storage to
     ``O(N_field * radius_chunk_size * N_y * N_mu)`` for one streamed mass
     pair, in addition to the cached profile kernels and input tables.
+
+    ``satellite_fourth_excess``, shape ``(N_M,)``: as in
+    :func:`two_halo_velocity_moments`. The excess is isotropic, so it is not
+    changed by the rotation into the galaxy-separation frame.
     """
     tolerance = float(tolerance)
     if not np.isfinite(tolerance) or tolerance < 0.0:
@@ -621,6 +633,7 @@ def convolved_two_halo_velocity_moments(
     )
     if offset_kernels.n_mass != n_mass:
         raise ValueError("offset kernels use an incompatible mass grid")
+    excess_s = _validate_fourth_excess(satellite_fourth_excess, (n_mass,))
     mu_order = int(mu_order)
     radius_chunk_size = int(radius_chunk_size)
     if mu_order < 2:
@@ -649,6 +662,8 @@ def convolved_two_halo_velocity_moments(
         kernel: _TwoHaloPairKernel,
         sigma_1_sq: FloatArray,
         sigma_2_sq: FloatArray,
+        excess_1: FloatArray | None = None,
+        excess_2: FloatArray | None = None,
     ) -> PairwiseVelocityMoments:
         if name == "cc" or offset_kernels.all_delta():
             return _host_center_two_halo_channel(
@@ -663,7 +678,10 @@ def convolved_two_halo_velocity_moments(
                     "profile_geometry": profile_geometry,
                     "offset_geometry": "delta_profile_shortcut",
                 },
+                excess_1=excess_1,
+                excess_2=excess_2,
             )
+        has_excess = excess_1 is not None or excess_2 is not None
 
         totals = {
             name: np.empty(reference.r.size, dtype=float)
@@ -698,6 +716,12 @@ def convolved_two_halo_velocity_moments(
                         continue
                     context = f"{name} mass pair ({mass1}, {mass2})"
                     residual = float(sigma_1_sq[mass1] + sigma_2_sq[mass2])
+                    excess = None
+                    if has_excess:
+                        excess = (
+                            (0.0 if excess_1 is None else float(excess_1[mass1]))
+                            + (0.0 if excess_2 is None else float(excess_2[mass2]))
+                        )
                     pair_halo_moments = HaloPairMoments(
                         **{
                             field_name: getattr(halo_moments, field_name)[
@@ -724,6 +748,7 @@ def convolved_two_halo_velocity_moments(
                             tolerance=tolerance,
                             context=context,
                             log_source_r=log_source_r,
+                            fourth_excess=excess,
                         )
                     else:
                         reuse_key = offset_kernels.reuse_key(name, mass1, mass2)
@@ -756,6 +781,7 @@ def convolved_two_halo_velocity_moments(
                             residual_variance=residual,
                             tolerance=tolerance,
                             context=context,
+                            fourth_excess=excess,
                         )
                     pair_mass_weight = (
                         kernel.weight_1[mass1] * kernel.weight_2[mass2]
@@ -799,7 +825,11 @@ def convolved_two_halo_velocity_moments(
                 "offset_azimuth": "analytic",
                 "offset_mu_quadrature": f"gauss_legendre_{mu_order}",
                 "offset_y_quadrature": "trapezoid_on_transform_r",
-                "residual_model": "independent_isotropic_gaussian",
+                "residual_model": (
+                    PLACE_DEPENDENT_RESIDUAL_MODEL
+                    if has_excess
+                    else "independent_isotropic_gaussian"
+                ),
                 "maximum_moment_order": maximum_moment_order,
                 "transverse_plane_closure": (
                     "E[vt1^2 vt2^2] = m04 / 3"
@@ -821,18 +851,22 @@ def convolved_two_halo_velocity_moments(
             pair_kernels.cs,
             dispersions.sigma_c_sq,
             dispersions.sigma_s_sq,
+            excess_2=excess_s,
         ),
         sc=channel(
             "sc",
             pair_kernels.sc,
             dispersions.sigma_s_sq,
             dispersions.sigma_c_sq,
+            excess_1=excess_s,
         ),
         ss=channel(
             "ss",
             pair_kernels.ss,
             dispersions.sigma_s_sq,
             dispersions.sigma_s_sq,
+            excess_1=excess_s,
+            excess_2=excess_s,
         ),
     )
 
@@ -884,6 +918,8 @@ def convolved_binned_two_halo_channel(
     operator_cache: bool = True,
     kernel_batch_size: int = 8,
     assumptions: Mapping[str, object] | None = None,
+    excess_1: FloatArray | None = None,
+    excess_2: FloatArray | None = None,
 ) -> PairwiseVelocityMoments:
     """Finite-profile two-halo channel on mass-binned tables through fourth order.
 
@@ -919,6 +955,11 @@ def convolved_binned_two_halo_channel(
     is two to three orders of magnitude faster at production resolution.  The
     operator depends on the grids only and is cached across calls
     (``operator_cache``); ``kernel_batch_size`` bounds its dense intermediate.
+
+    ``excess_1`` and ``excess_2``, shape ``(B,)``: per bin, the excess of the
+    first and the second galaxy's own fourth moment over the Gaussian value
+    (see :func:`dress_with_isotropic_residual`); ``None`` for Gaussian
+    residuals.
     """
     tolerance = float(tolerance)
     if not np.isfinite(tolerance) or tolerance < 0.0:
@@ -964,7 +1005,14 @@ def convolved_binned_two_halo_channel(
             for field_name in _BINNED_CENTRAL_NAMES
         }
     residual = sigma_1_sq[:, None, None] + sigma_2_sq[None, :, None]
-    raw = dress_with_isotropic_residual(central, residual)
+    excess = _pair_fourth_excess(
+        _validate_fourth_excess(excess_1, (n_mass,)),
+        _validate_fourth_excess(excess_2, (n_mass,)),
+    )
+    if excess is not None:
+        # one value per ordered pair of bins, also when one side has none
+        excess = np.broadcast_to(excess, (n_mass, n_mass, 1))
+    raw = dress_with_isotropic_residual(central, residual, excess)
     raw_names = ("m10", "m20", "m02") + _HIGHER_RAW_NAMES
     raw_tables = {raw_name: getattr(raw, raw_name) for raw_name in raw_names}
     # Which output nodes can be convolved with the tabulated range?
@@ -1044,7 +1092,7 @@ def convolved_binned_two_halo_channel(
             pair_factor=pair_factor, central=central, residual=residual,
             offset_kernels=offset_kernels, mu_order=mu_order,
             radius_chunk_size=radius_chunk_size, tolerance=tolerance, totals=totals,
-            raw_names=raw_names, remove_host_centre=remove_host_centre,
+            raw_names=raw_names, remove_host_centre=remove_host_centre, excess=excess,
         )
         quadrature = "lattice"
     else:
@@ -1053,7 +1101,7 @@ def convolved_binned_two_halo_channel(
             central=central, residual=residual, offset_kernels=offset_kernels,
             mu_order=mu_order, radius_chunk_size=radius_chunk_size, tolerance=tolerance,
             totals=totals, raw_names=raw_names, remove_host_centre=remove_host_centre,
-            use_cache=operator_cache, kernel_batch_size=kernel_batch_size,
+            use_cache=operator_cache, kernel_batch_size=kernel_batch_size, excess=excess,
         )
         quadrature = f"factorised_operator ({operator_info})"
     metadata = {
@@ -1070,6 +1118,8 @@ def convolved_binned_two_halo_channel(
         "host_center_tail_nodes": int(np.count_nonzero(~convolvable)),
         "host_center_tail_from_mpc_h": (float(r[~convolvable][0]) if np.any(~convolvable) else None),
     }
+    if excess is not None:
+        metadata["residual_model"] = PLACE_DEPENDENT_RESIDUAL_MODEL
     if assumptions is not None:
         metadata.update(assumptions)
     return moments_from_densities(
@@ -1103,6 +1153,7 @@ def _accumulate_binned_lattice(
     totals: dict[str, FloatArray],
     raw_names: tuple[str, ...],
     remove_host_centre,
+    excess: FloatArray | None = None,
 ) -> None:
     """Reference evaluation: interpolate, rotate and integrate every cell on the full lattice.
 
@@ -1121,6 +1172,10 @@ def _accumulate_binned_lattice(
         "c22": central["c22"] + residual * (central["c20"] + central["c02"]) + residual**2,
         "c04": central["c04"] + 6.0 * residual * central["c02"] + 3.0 * residual**2,
     }
+    if excess is not None:
+        dressed_central["c40"] = dressed_central["c40"] + 3.0 * excess
+        dressed_central["c22"] = dressed_central["c22"] + excess
+        dressed_central["c04"] = dressed_central["c04"] + 3.0 * excess
     mu_y, mu_weights = np.polynomial.legendre.leggauss(mu_order)
     convolvable_index = np.flatnonzero(convolvable)
 
@@ -1191,6 +1246,7 @@ def _accumulate_binned_operator(
     remove_host_centre,
     use_cache: bool,
     kernel_batch_size: int,
+    excess: FloatArray | None = None,
 ) -> str:
     """Factorised evaluation through the grid-only quadrature operator (see the module)."""
     from . import _binned_offset_operator as op
@@ -1238,7 +1294,10 @@ def _accumulate_binned_operator(
     # dress with the per-cell residual, weight, and swap for the host-centre values
     pairs = [(a, b, w) for _, _, _, rows in kernels for a, b, w in rows]
     cell_residual = np.asarray([residual[a, b, 0] for a, b, _ in pairs])
-    densities = op.dress_integrated_densities(integrated, cell_residual[:, None])
+    cell_excess = None
+    if excess is not None:
+        cell_excess = np.asarray([excess[a, b, 0] for a, b, _ in pairs])[:, None]
+    densities = op.dress_integrated_densities(integrated, cell_residual[:, None], cell_excess)
     cell_weights = np.asarray([w for _, _, w in pairs])
     for a, b, w in pairs:
         remove_host_centre(a, b, w)

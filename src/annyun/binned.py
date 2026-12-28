@@ -89,6 +89,13 @@ from .cosmology import validate_flat_lcdm
 from .hod import HOD
 from .ft import paired_k_from_r
 from .profile_geometry import _IsotropicSatelliteOffsetKernels
+from .radial_shape import (
+    RADIAL_SHAPES,
+    jeans_shape_fourth_moment,
+    nfw_concentration_ratio,
+    profile_shape_moments,
+    radial_shape_of,
+)
 from .velocity import (
     GalaxyVelocityDispersions,
     GalaxyVelocityMomentsResult,
@@ -100,10 +107,10 @@ from .velocity import (
     combine_one_two_halo_channels,
     convolved_binned_two_halo_channel,
     dress_with_isotropic_residual,
+    PLACE_DEPENDENT_RESIDUAL_MODEL,
     isotropic_gaussian_pair_densities,
     moments_from_densities,
     raw_to_central_moments,
-    refuse_radial_shape,
     require_provider_signature,
     validate_variance,
 )
@@ -440,10 +447,19 @@ class PerBinVelocityDispersions:
     used as-is (a cell-averaged input); mass dependence *within* a bin is not
     represented.  For an exact occupation-weighted treatment supply a
     callable provider together with a cumulative mass function instead.
+
+    ``radial_shape`` (``None`` or ``"jeans"``): with ``"jeans"`` a satellite's
+    variance is ``sigma_s_sq`` of its bin times the Jeans shape of its halo at
+    its place (:mod:`annyun.jeans`, unit mean over a halo's satellites), as in
+    :class:`annyun.velocity.HaloDispersionVelocityBias`; ``sigma_s_sq`` is
+    then the variance averaged over a halo's satellites. The shape is that of
+    each halo's own concentration and radius on the continuous mass axis, not
+    of the bin. See :class:`BinnedHaloModel` for what it changes.
     """
 
     sigma_c_sq: FloatArray
     sigma_s_sq: FloatArray
+    radial_shape: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("sigma_c_sq", "sigma_s_sq"):
@@ -451,6 +467,8 @@ class PerBinVelocityDispersions:
             if not np.all(np.isfinite(values)) or np.any(values < 0.0):
                 raise ValueError(f"{name} must be finite and non-negative")
             object.__setattr__(self, name, values)
+        if self.radial_shape is not None and self.radial_shape not in RADIAL_SHAPES:
+            raise ValueError('radial_shape must be None or "jeans"')
 
 
 @dataclass(frozen=True)
@@ -585,6 +603,18 @@ class BinnedHaloModel:
         A :class:`annyun.GalaxyVelocityDispersionProvider` (evaluated on the
         continuous mass axis; requires ``cumulative_n``), a
         :class:`PerBinVelocityDispersions`, or ``None`` for zero residuals.
+        Either kind may declare ``radial_shape="jeans"``: a satellite's
+        variance then depends on its place in the halo, the supplied
+        ``sigma_s_sq`` being its mean over a halo's satellites (needs an
+        :class:`annyun.NFWProfile`). Pair densities do not change. One-halo
+        pairs: the pair's variance and its square are averaged over the pairs
+        at each separation, halo by halo on the continuous mass axis
+        (:mod:`annyun.radial_shape`), for the second and fourth moments,
+        radial and transverse. Two-halo pairs, both geometries: each
+        satellite keeps the variance averaged over its halo (first to third
+        moments as without the shape) and the fourth moments gain
+        ``<S^4>`` on the satellite's own fourth moment, averaged over the bin
+        with the satellite occupation.
     occupation_weighting : {"cumulative-quadrature", "cell-constant"}
         Exact abundance-weighted bin means (requires ``cumulative_n``) or
         the tagged cell-constant midpoint approximation.
@@ -720,6 +750,9 @@ class BinnedHaloModel:
         self.support_occupancy_tolerance = float(support_occupancy_tolerance)
         self.one_halo_quadrature_points = int(one_halo_quadrature_points)
         self._dispersions_input = dispersions
+        # raises for a shape the model does not know: none is ignored silently
+        self._radial_shape = radial_shape_of(dispersions)
+        self._fourth_excess_cache: FloatArray | None = None
 
         self._preflight_mass_support()
         self._nodes, self._node_weights = self._build_quadrature()
@@ -769,6 +802,9 @@ class BinnedHaloModel:
             )
         if self.profile is not None and self.cosmo is None:
             raise ValueError("cosmo is required whenever a profile is supplied")
+        if self._radial_shape is not None and self.profile is not None:
+            # refuses a profile the shape is not defined for
+            nfw_concentration_ratio(self._radial_shape, self.profile)
         if self.cosmo is not None:
             validate_flat_lcdm(self.cosmo)
 
@@ -868,7 +904,6 @@ class BinnedHaloModel:
         if provider is None or isinstance(provider, PerBinVelocityDispersions):
             return None
         require_provider_signature(provider, "dispersions", ("logM",))
-        refuse_radial_shape(provider, "the binned halo model")
         evaluated = provider.evaluate(logM=self._nodes)
         if not isinstance(evaluated, GalaxyVelocityDispersions):
             raise TypeError(
@@ -899,7 +934,6 @@ class BinnedHaloModel:
             midpoints = 0.5 * (
                 self.inputs.binning.edges[:-1] + self.inputs.binning.edges[1:]
             )
-            refuse_radial_shape(provider, "the binned halo model")
             evaluated = provider.evaluate(logM=midpoints)
             sigma_c = validate_variance(
                 "sigma_c_sq", np.asarray(evaluated.sigma_c_sq, dtype=float), self.tolerance
@@ -1017,6 +1051,56 @@ class BinnedHaloModel:
         sig = {"c": self.weights.sigma_c_sq, "s": self.weights.sigma_s_sq}
         return sig[x_type][:, None, None] + sig[y_type][None, :, None]
 
+    def _satellite_fourth_excess(self) -> FloatArray | None:
+        """Per bin, what a radial shape adds to a satellite's own fourth moment; ``None`` without one.
+
+        ``sigma_s_sq[b]**2 * (<S^4>_b - 1)`` with ``<S^4>_b`` the mean of
+        ``<S^4>`` of the haloes of the bin, weighted with their abundance and
+        satellite occupation on the quadrature nodes; without a cumulative
+        mass function, ``<S^4>`` at the bin midpoint. Used by the two-halo
+        fourth moments. Like the two-halo dressing itself it takes one
+        variance for a bin: the spread of ``sigma_s_sq`` and its correlation
+        with ``<S^4>`` inside a bin are not represented.
+        """
+        if self._radial_shape is None or self.profile is None:
+            return None
+        if self._fourth_excess_cache is not None:
+            return self._fourth_excess_cache
+        edges = self.inputs.binning.edges
+        n_bins = self.inputs.binning.n_bins
+        z = float(self.inputs.coverage.redshift)
+        if self._node_density is None:
+            nodes = 0.5 * (edges[:-1] + edges[1:])
+            slices = [slice(b, b + 1) for b in range(n_bins)]
+            measure = np.asarray(self.inputs.n_bin, dtype=float)
+        else:
+            nodes = self._nodes
+            slices = self._bin_slices()
+            measure = self._node_weights * self._node_density
+        occupation = np.asarray(self.hod.N_s(nodes), dtype=float)
+        concentration, _ = self.profile.c_and_R(nodes, z, self.cosmo)
+        eta = nfw_concentration_ratio(self._radial_shape, self.profile)
+        fourth = jeans_shape_fourth_moment(np.asarray(concentration, dtype=float) / eta, eta)
+        mean_fourth = np.ones(n_bins)
+        for b, section in enumerate(slices):
+            weight = measure[section] * occupation[section]
+            norm = float(np.sum(weight))
+            if norm > 0.0:
+                mean_fourth[b] = float(np.sum(weight * fourth[section])) / norm
+        self._fourth_excess_cache = self.weights.sigma_s_sq**2 * (mean_fourth - 1.0)
+        return self._fourth_excess_cache
+
+    def _channel_excess(self, name: str) -> FloatArray | None:
+        """``(B, B, 1)`` excess of the pair residual's fourth moment for a channel; ``None`` without a shape."""
+        excess_s = self._satellite_fourth_excess()
+        if excess_s is None or name == "cc":
+            return None
+        x_type, y_type = _CHANNEL_TYPES[name]
+        zeros = np.zeros_like(excess_s)
+        first = excess_s if x_type == "s" else zeros
+        second = excess_s if y_type == "s" else zeros
+        return first[:, None, None] + second[None, :, None]
+
     def _dressed_raw_fields(self, name: str) -> dict[str, FloatArray]:
         """Residual-dressed raw galaxy moments per cell (host-centre algebra).
 
@@ -1035,7 +1119,7 @@ class BinnedHaloModel:
         }
         with np.errstate(invalid="ignore"):
             raw = dress_with_isotropic_residual(
-                central, self._channel_residual(name)
+                central, self._channel_residual(name), self._channel_excess(name)
             )
             raw_names = ("m10", "m20", "m02")
             if raw.has_higher_order:
@@ -1123,6 +1207,7 @@ class BinnedHaloModel:
             **{name: np.asarray(getattr(tables, name), dtype=float) for name in _MOMENT_NAMES}
         )
         sigma = {"c": self.weights.sigma_c_sq, "s": self.weights.sigma_s_sq}
+        excess = {"c": None, "s": self._satellite_fourth_excess()}
         channels: dict[str, PairwiseVelocityMoments] = {"cc": host.cc}
         for name in ("cs", "ss"):
             wx, wy = self._channel_weights(name)
@@ -1145,6 +1230,8 @@ class BinnedHaloModel:
                 operator_cache=self.geometry_operator_cache,
                 kernel_batch_size=self.geometry_kernel_batch_size,
                 assumptions=self._assumptions(),
+                excess_1=excess[x_type],
+                excess_2=excess[y_type],
             )
         # Symmetric tables, symmetric kernels and swapped weights make ``sc``
         # the exact mirror of ``cs``; the ordered-pair factor of two comes from
@@ -1241,14 +1328,35 @@ class BinnedHaloModel:
             sigma_s_nodes = np.repeat(self.weights.sigma_s_sq, self.quadrature_points)
         sigma_cs = sigma_c_nodes + sigma_s_nodes
         sigma_ss = 2.0 * sigma_s_nodes
+        shape = None
+        if self._radial_shape is not None:
+            # the satellites' variance depends on their place: its moments over
+            # the pairs at each separation, halo by halo on the mass nodes
+            shape = profile_shape_moments(
+                self._radial_shape,
+                self.profile,
+                r=r,
+                logM=nodes,
+                z=z,
+                cosmo=self.cosmo,
+                quadrature_points=self.one_halo_quadrature_points,
+            )
 
         def channel(name: str, occupancy, kernel, pair_sigma_sq) -> PairwiseVelocityMoments:
             base = (measure * occupancy)[:, None] * kernel
             D = np.sum(base, axis=0) * self.r_valid
-            J20 = np.sum(base * pair_sigma_sq[:, None], axis=0) * self.r_valid
             J22 = None
-            if include_higher:
-                J22 = np.sum(base * (pair_sigma_sq**2)[:, None], axis=0) * self.r_valid
+            if shape is None:
+                J20 = np.sum(base * pair_sigma_sq[:, None], axis=0) * self.r_valid
+                if include_higher:
+                    J22 = np.sum(base * (pair_sigma_sq**2)[:, None], axis=0) * self.r_valid
+            else:
+                variance, variance_sq = shape.pair_variance_moments(
+                    name, sigma_c_nodes, sigma_s_nodes
+                )
+                J20 = np.sum(base * variance, axis=0) * self.r_valid
+                if include_higher:
+                    J22 = np.sum(base * variance_sq, axis=0) * self.r_valid
             gaussian = isotropic_gaussian_pair_densities(D, J20, J22)
             return moments_from_densities(
                 D,
@@ -1384,7 +1492,7 @@ class BinnedHaloModel:
     # ------------------------------------------------------------------ #
 
     def _assumptions(self) -> dict[str, object]:
-        return {
+        assumptions: dict[str, object] = {
             "mass_representation": "binned",
             "occupation_weighting": self.weights.method,
             "unsupported_cells": self.unsupported_cells,
@@ -1394,6 +1502,15 @@ class BinnedHaloModel:
             "velocity_unit": self.inputs.velocity_unit,
             "r_convention": self.inputs.tables.r_convention,
         }
+        if self._radial_shape is not None:
+            assumptions["residual_model"] = PLACE_DEPENDENT_RESIDUAL_MODEL
+            assumptions["satellite_radial_shape"] = self._radial_shape
+            assumptions["two_halo_satellite_variance"] = (
+                "halo_mean_with_fourth_moment_factor"
+                if self.inputs.tables.has_higher_order
+                else "halo_mean"
+            )
+        return assumptions
 
     def galaxy_velocity_moments(self) -> GalaxyVelocityMomentsResult:
         """All-galaxy pairwise velocity moments from the binned pair kernel.
@@ -1564,6 +1681,11 @@ class BinnedHaloModel:
                 "pair_normalization": "ordered channels; D = n_g^2 (1 + xi_gg)",
                 "r_convention": self.inputs.tables.r_convention,
                 "mass_convention": self.inputs.binning.mass_convention,
+                **(
+                    {}
+                    if self._radial_shape is None
+                    else {"satellite_radial_shape": self._radial_shape}
+                ),
             },
             coverage=self.inputs.coverage,
             error_budget=self.error_budget(),

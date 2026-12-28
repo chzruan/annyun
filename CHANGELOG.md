@@ -34,6 +34,54 @@
   variance per mass cannot describe; `populate_hod` refuses satellite concentrations below one, where the radius
   sampler does not always converge; a test with stored numbers fixes the random sequence of the base scheme.
 
+- The halo models take the radial shape of the satellites' dispersion (2026-12-28), which they refused until now:
+  `HaloModel.galaxy_velocity_moments` with a provider that has `radial_shape="jeans"`
+  (`HaloDispersionVelocityBias`), and `BinnedHaloModel` with such a provider or with the new
+  `PerBinVelocityDispersions(..., radial_shape="jeans")`. New module `annyun.radial_shape`. One-halo pairs, second
+  and fourth moments, radial and transverse: a central-satellite pair has the satellite's variance at the pair
+  separation, a satellite pair the profile's convolutions weighted with the shape and its square, integrated
+  directly halo by halo. Two-halo pairs, every geometry: first to third moments unchanged (each satellite keeps the
+  variance averaged over its halo); the fourth moments gain the factor `<S^4>` on the satellite's own fourth
+  moment (`jeans_shape_fourth_moment`, 1.011 to 1.084 for concentrations 4 to 15), which Paper II had left out.
+  Pair densities are unchanged, and without a shape every result is bit for bit the one of before (3016 arrays of
+  both models compared with commit `2f0cfea`). Refused: shapes other than `"jeans"`, profiles other than
+  `NFWProfile`. Not covered: in the finite-profile geometries the two-halo moments use the halo-mean variance also
+  for pairs near a halo radius; `fourth_moment_ratio` (scatter of the halo dispersion) is still not applied.
+  `HaloModel.galaxy_velocity_moments` gained `shape_quadrature_points`; `dress_with_isotropic_residual` and the
+  two-halo functions an optional fourth-moment excess. Tested against mock galaxies of `populate_hod` with the same
+  scheme (`tests/test_radial_shape.py`, `benchmarks/validate_radial_shape.py`): one-halo central-satellite and
+  satellite-satellite second and fourth moments agree in 12 separation bins (chi2/n 0.4 to 2.6, mean 1.16) and to
+  0.20 per cent or better for all pairs (errors 0.08 to 0.22 per cent), with the shape for satellite concentrations
+  of 1 and 0.5 times the halo's and without it (`S = 1`), while the model of the other kind is excluded
+  (chi2/n above 580); two-halo fourth moments agree to 0.17 per cent with the factor `<S^4>` and are 1.3 to 2.6 per
+  cent off (13 to 32 standard deviations) without it.
+
+- After a review of the radial shape in the halo models by three independent reviewers (2026-12-28), which found
+  no wrong number in the results quoted above and reproduced them. Fixed: the models raised "radius outside the
+  range of the Jeans integral" for about one value in eight of `NFWProfile(concentration_bias=...)` (0.36, 0.72,
+  0.91, 1.27, ...; a rounding in the table of the shape, now built at its own radii; no failure over 1,996 values
+  from 0.05 to 20). The satellite-pair integrals gained a panel at the scale radius: 48 points now give 1e-6 for
+  satellite concentrations up to 30 at every separation from `1e-5` halo radii (before: 2e-4 at 15 and 8e-4 at 30
+  for separations below a thousandth of the halo radius; unchanged to 1e-6 elsewhere), and satellite concentrations
+  above 100, where they lose accuracy, are refused. An `NFWProfile` subclass that replaces `u_r` or `u_k` is
+  refused with a shape (`annyun.radial_shape.nfw_concentration_ratio`); `HaloModel` computes the shape from the
+  radii and concentrations it was built with, not from the profile object at the time of the call; an empty
+  separation array is an error; the cache of shape moments is safe to use from several threads. Results with a
+  shape now say so: `residual_model` is `"independent_isotropic_gaussian_at_fixed_place"`
+  (`annyun.velocity.PLACE_DEPENDENT_RESIDUAL_MODEL`), `two_halo_satellite_variance` is `"halo_mean"` when only
+  second-order halo moments were given, and `liulu_ingredients().conventions` carries `satellite_radial_shape`.
+  Documentation corrected: the two-halo moments take a satellite's place as independent of the other halo in every
+  geometry, `host_center` included, which is exact for haloes placed at random only (toy estimate of the size near
+  the exclusion scale added); what Paper II found low was the model's response to the shape; the set-up of the
+  validation and the range of the stated accuracy are given. Tests: 13 more, covering what the review's deliberate
+  code changes showed untested (which member of a central-satellite pair gets the fourth-moment excess, satellites
+  of their own concentration in the binned model, how the satellite-pair convolutions are put together, the cache
+  key, the routes without fourth moments and with cell-constant occupations); the mock comparisons use 200,000
+  haloes and limits set from 80 mocks of other seeds.
+  After these fixes, results without a shape are still bit for bit those of commit `2f0cfea` (55,895 arrays), and
+  results with a shape differ from those before the review by at most 4e-7 (satellite pairs in one halo; 3e-15
+  elsewhere).
+
 ### Changed
 
 - `BinnedHaloModel(unsupported_cells=...)` now defaults to

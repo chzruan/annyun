@@ -458,7 +458,9 @@ def cell_polynomials(pair_factor: FloatArray, central: dict[str, FloatArray]) ->
     return out
 
 
-def dress_integrated_densities(integrals: FloatArray, residual: FloatArray) -> FloatArray:
+def dress_integrated_densities(
+    integrals: FloatArray, residual: FloatArray, fourth_excess: FloatArray | None = None
+) -> FloatArray:
     """Apply the isotropic Gaussian residual to integrated undressed densities.
 
     ``integrals`` is ``(..., 9)`` in :data:`OUTPUT_DENSITIES` order holding
@@ -469,10 +471,19 @@ def dress_integrated_densities(integrals: FloatArray, residual: FloatArray) -> F
     ``J20 += s D``, ``J02 += s D``, ``J30 += 3 s J10``, ``J12 += s J10``,
     ``J40 += 6 s J20 + 3 s**2 D``, ``J22 += s (J20 + J02) + s**2 D``,
     ``J04 += 6 s J02 + 3 s**2 D`` (with the undressed ``J`` on the right).
+
+    ``fourth_excess`` (optional, broadcasting like ``residual``): the excess
+    ``e`` of a residual that is isotropic but not Gaussian, also unchanged by
+    the rotation: ``J40 += 3 e D``, ``J22 += e D``, ``J04 += 3 e D``.
     """
     s = np.asarray(residual, dtype=float)[..., None]
     D, J10, J20, J02, J30, J12, J40, J22, J04 = (integrals[..., i : i + 1] for i in range(9))
     s2 = s * s
+    if fourth_excess is not None:
+        e = np.asarray(fourth_excess, dtype=float)[..., None]
+        J40 = J40 + 3.0 * e * D
+        J22 = J22 + e * D
+        J04 = J04 + 3.0 * e * D
     return np.concatenate(
         [
             D,

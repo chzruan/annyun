@@ -50,6 +50,15 @@ Equivalent statement: all cumulants unchanged except kappa20, kappa02 -> +S. The
 constants {6, 3, 1} are the Gaussian fourth-moment coefficients of the kick — keep them
 literal with a comment; do not algebraically "simplify" them away.
 
+A kick that is isotropic and of variance S but not Gaussian (a satellite whose variance
+depends on its place in the halo, section 5) has E[k_x^4] = 3*(S^2 + e) and
+E[k_x^2 k_y^2] = S^2 + e for the sum of two independent kicks, with e the sum of the two
+galaxies' excesses sigma_s^4*(<S^4> - 1). Only fourth order sees it:
+    c40_g += 3*e             c22_g += e               c04_g += 3*e
+(`dress_with_isotropic_residual(..., fourth_excess=e)`). The excess is isotropic, so it
+commutes with the rotation of the finite-profile geometries and is added there to the
+dressed fields in the host-pair frame.
+
 ## 4. Two-halo pair weights and mass mixture
 Pair weight per ordered type, on annyun's canonical `logM = log10(M)` grid:
     w_ab(M1, M2 | r) propto dn/dlog10M(M1) * <N_a>(M1)
@@ -195,8 +204,8 @@ DO shift the mixture skewness through the E[dm * c20_g] term, even though each k
 symmetric. This is expected physics, not a bug.
 
 ## 5. One-halo
-Within a halo of mass M the bulk velocity cancels; the pairwise LOS velocity is
-Normal(0, Sigma2_ab(M, M)):
+Within a halo of mass M the bulk velocity cancels; without a radial shape the pairwise
+LOS velocity is Normal(0, Sigma2_ab(M, M)) (with one, see the end of this section):
     cs/sc: sigma_c_sq(M) + sigma_s_sq(M)
     ss:    2 * sigma_s_sq(M)                         # paper eqs. 27-28
 Per-mass r-t moments: m10 = c30 = c12 = 0; c20 = c02 = Sigma2; c40 = c04 = 3*Sigma2^2;
@@ -214,6 +223,20 @@ For mass-dependent `Sigma2`, `J22` integrates `w * Sigma2^2`; `J40` and `J04`
 integrate three times that field. It never substitutes the square of the integrated
 second moment.
 
+With a radial shape of the satellites' dispersion (`radial_shape="jeans"`,
+`annyun.radial_shape`) the variance of a one-halo pair depends on where its satellites
+are, and `Sigma2` and `Sigma2^2` above are replaced by their means over the pairs of
+mass M at separation r:
+    cs/sc: v = sigma_c_sq + sigma_s_sq*S^2(r/R)                       <v>, <v^2> = v, v^2
+    ss:    v = sigma_s_sq*(S_1^2 + S_2^2)                             <v> = 2*sigma_s_sq*A
+                                                                     <v^2> = sigma_s_sq^2*(2*B + 2*C)
+    A = (u S^2 * u)/(u * u),  B = (u S^4 * u)/(u * u),  C = (u S^2 * u S^2)/(u * u)
+`J20 = J02` integrates `w * <v>` and `J22` integrates `w * <v^2>` (`J40 = J04 = 3*J22`),
+with the same weights `w` as without the shape; `sigma_s_sq` is the variance averaged
+over a halo's satellites (`<S^2> = 1`). A, B and C are ratios of direct convolutions of
+the NFW profile cut at the halo radius; where a halo has no pairs they are fillers that
+multiply a zero weight.
+
 The internal one-halo kernel is the shared mass-resolved object itself; the velocity
 calculation does not reconstruct its weight through a separate normalized xi path.
 For an ordered auto sample, `cs` and `sc` each use the same `NcNs * u_s` weight and are
@@ -230,6 +253,9 @@ mu = cos(theta) = r_par / r;  v_par = mu*v_r + sqrt(1 - mu^2)*v_t.
 Dressing corollaries: c2par -> +Sigma2 (mu-INDEPENDENT); c3par unchanged;
 c4par -> +6*c2par*Sigma2 + 3*Sigma2^2. Equivalent statement:
 P_g(v_par | r) = P_h(v_par | r) convolved with Normal(0, Sigma2), for every (r, mu).
+With a radial shape and the excess e of section 3, c4par gains a further 3*e at every
+mu (mu^4*3e + 6*mu^2*(1-mu^2)*e + (1-mu^2)^2*3e = 3e), and the kernel of the convolution
+is the mixture of Gaussians over the satellites' places, not one Gaussian.
 
 `PairwiseVelocityMoments.project_los` and `project_los_moments` return the dimensional
 mean and `c2` for every result, plus `c3` and `c4` when the higher halo set exists. A
@@ -243,6 +269,18 @@ Kicks are (i) zero-mean, (ii) independent of halo velocities, environment, and e
 other, (iii) isotropic, (iv) Gaussian. (iv) is used only at fourth order. Anisotropic
 or infall-correlated satellite kinematics would break the equality of the c20/c02
 shifts and the mu-independence of the c2par shift.
+
+With a radial shape, (iv) holds for a satellite at a given place only: over a halo's
+satellites the kick is a mixture of Gaussians, which the fourth-order excess of
+section 3 accounts for. The two-halo terms then also assume that the place of a
+satellite in its halo does not depend on the galaxy of the other halo. That holds for
+haloes placed at random. For clustered haloes it is an approximation in every
+`profile_geometry`, `host_center` included: pairs near the exclusion scale select
+satellites on the near side of their halo, where S^2 is not one on average (in a toy
+estimate the c20 of central-satellite pairs is 7 to 16 per cent below the model's inside
+the exclusion scale, 1 to 2 per cent above it just outside and within 0.1 per cent of it
+beyond about twice the halo radius; see `galaxy_velocity_moments.md`, "Not covered"), and
+the third moments miss 3*sigma_s^2 times the covariance of the halo infall with S^2.
 
 ## 8. Public API and result layout
 Use `TabulatedHaloPairMoments` for explicit `(M1, M2, r)` tables or

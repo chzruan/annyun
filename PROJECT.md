@@ -94,6 +94,23 @@ and DEGRACE data availability.
 
 ## Decision log
 
+- 2026-12-28: The halo models take the radial (Jeans) shape of the satellites'
+  dispersion (`annyun.radial_shape`). One-halo second and fourth moments are
+  exact for the scheme of `populate_hod` without a scatter in the halo
+  dispersion. For pairs in two haloes each satellite keeps the variance
+  averaged over its halo, as in Paper II, but the factor `<S^4>` on its own
+  fourth moment is included (Paper II left it out, and there the model's
+  response to the shape in the fourth moments was low between 1 and 20 Mpc/h);
+  mock galaxies of haloes placed at random exclude the model without it at 13
+  to 32 standard deviations. Not modelled, in any geometry: among clustered
+  haloes the pairs near the exclusion scale select satellites on the near side
+  of their halo, where the variance is not the halo's mean (reviewers' toy
+  estimate for the central-satellite `c20`: 7 to 16 per cent inside the
+  exclusion scale, 1 to 2 per cent just outside it, below 0.1 per cent beyond
+  about twice the halo radius; not measured on a catalogue). Left as it was:
+  the factor
+  `fourth_moment_ratio` of a scatter in the halo dispersion is not applied by
+  the models, so that results without a shape do not change.
 - 2026-07-18: Renamed the expanded manuscript directory and source basename
   from `galaxy_velocity_moments` to `annyun_halo_model`, reflecting that the
   paper now covers the complete clustering, velocity-PDF, and streaming
