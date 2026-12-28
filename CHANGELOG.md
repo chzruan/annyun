@@ -56,6 +56,32 @@
   (chi2/n above 580); two-halo fourth moments agree to 0.17 per cent with the factor `<S^4>` and are 1.3 to 2.6 per
   cent off (13 to 32 standard deviations) without it.
 
+- After a review of the radial shape in the halo models by three independent reviewers (2026-12-28), which found
+  no wrong number in the results quoted above and reproduced them. Fixed: the models raised "radius outside the
+  range of the Jeans integral" for about one value in eight of `NFWProfile(concentration_bias=...)` (0.36, 0.72,
+  0.91, 1.27, ...; a rounding in the table of the shape, now built at its own radii; no failure over 1,996 values
+  from 0.05 to 20). The satellite-pair integrals gained a panel at the scale radius: 48 points now give 1e-6 for
+  satellite concentrations up to 30 at every separation from `1e-5` halo radii (before: 2e-4 at 15 and 8e-4 at 30
+  for separations below a thousandth of the halo radius; unchanged to 1e-6 elsewhere), and satellite concentrations
+  above 100, where they lose accuracy, are refused. An `NFWProfile` subclass that replaces `u_r` or `u_k` is
+  refused with a shape (`annyun.radial_shape.nfw_concentration_ratio`); `HaloModel` computes the shape from the
+  radii and concentrations it was built with, not from the profile object at the time of the call; an empty
+  separation array is an error; the cache of shape moments is safe to use from several threads. Results with a
+  shape now say so: `residual_model` is `"independent_isotropic_gaussian_at_fixed_place"`
+  (`annyun.velocity.PLACE_DEPENDENT_RESIDUAL_MODEL`), `two_halo_satellite_variance` is `"halo_mean"` when only
+  second-order halo moments were given, and `liulu_ingredients().conventions` carries `satellite_radial_shape`.
+  Documentation corrected: the two-halo moments take a satellite's place as independent of the other halo in every
+  geometry, `host_center` included, which is exact for haloes placed at random only (toy estimate of the size near
+  the exclusion scale added); what Paper II found low was the model's response to the shape; the set-up of the
+  validation and the range of the stated accuracy are given. Tests: 13 more, covering what the review's deliberate
+  code changes showed untested (which member of a central-satellite pair gets the fourth-moment excess, satellites
+  of their own concentration in the binned model, how the satellite-pair convolutions are put together, the cache
+  key, the routes without fourth moments and with cell-constant occupations); the mock comparisons use 200,000
+  haloes and limits set from 80 mocks of other seeds.
+  After these fixes, results without a shape are still bit for bit those of commit `2f0cfea` (55,895 arrays), and
+  results with a shape differ from those before the review by at most 4e-7 (satellite pairs in one halo; 3e-15
+  elsewhere).
+
 ### Changed
 
 - `BinnedHaloModel(unsupported_cells=...)` now defaults to

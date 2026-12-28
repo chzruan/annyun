@@ -32,6 +32,7 @@ from ..profile_geometry import (
     close_compact_support,
 )
 from ._algebra import (
+    PLACE_DEPENDENT_RESIDUAL_MODEL,
     RawVelocityMoments,
     _as_1d_grid,
     _as_field,
@@ -824,7 +825,11 @@ def convolved_two_halo_velocity_moments(
                 "offset_azimuth": "analytic",
                 "offset_mu_quadrature": f"gauss_legendre_{mu_order}",
                 "offset_y_quadrature": "trapezoid_on_transform_r",
-                "residual_model": "independent_isotropic_gaussian",
+                "residual_model": (
+                    PLACE_DEPENDENT_RESIDUAL_MODEL
+                    if has_excess
+                    else "independent_isotropic_gaussian"
+                ),
                 "maximum_moment_order": maximum_moment_order,
                 "transverse_plane_closure": (
                     "E[vt1^2 vt2^2] = m04 / 3"
@@ -1113,6 +1118,8 @@ def convolved_binned_two_halo_channel(
         "host_center_tail_nodes": int(np.count_nonzero(~convolvable)),
         "host_center_tail_from_mpc_h": (float(r[~convolvable][0]) if np.any(~convolvable) else None),
     }
+    if excess is not None:
+        metadata["residual_model"] = PLACE_DEPENDENT_RESIDUAL_MODEL
     if assumptions is not None:
         metadata.update(assumptions)
     return moments_from_densities(

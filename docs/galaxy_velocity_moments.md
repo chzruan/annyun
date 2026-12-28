@@ -148,8 +148,11 @@ velocity.assumptions["satellite_radial_shape"]     # "jeans"
 Any provider with an attribute `radial_shape = "jeans"` is treated the same
 way; its `evaluate` must return the variance averaged over a halo's
 satellites. The direct arrays `sigma_c_sq=` and `sigma_s_sq=` cannot carry a
-shape. The halo model needs an `NFWProfile`: the shape and its unit mean are
-those of NFW satellites.
+shape. The halo model needs an `NFWProfile` with its own density: the shape
+and its unit mean are those of NFW satellites, so another profile, or a
+subclass that replaces `u_r` or `u_k`, is refused. The ratio `eta` of the
+satellites' concentration to the halo's is the profile's `concentration_bias`;
+a subclass that changes only `c_and_R` has `eta = 1`, as in `populate_hod`.
 
 What the shape changes (`annyun.radial_shape`), with `u` the satellite profile
 and `*` the convolution in three dimensions:
@@ -166,12 +169,15 @@ and `*` the convolution in three dimensions:
 With `v` the variance of a one-halo pair, `m20 = m02 = <v>`, `m22 = <v^2>` and
 `m40 = m04 = 3 <v^2>`, averaged over the pairs of each mass and then over
 masses with the one-halo pair weights. The convolutions are integrated
-directly, halo by halo (four Gauss-Legendre panels over the place of one
-satellite; `shape_quadrature_points`, default 48, converged to 3e-6), and only
-their ratios to `u * u` are used, so the pair counts stay those of the model
-without the shape. They depend on the profile and the grids only: `HaloModel`
-keeps them, and the last eight sets are kept across models, so a scan of HOD or
-velocity parameters does not repeat them.
+directly, halo by halo (five Gauss-Legendre panels over the place of one
+satellite; `shape_quadrature_points`, default 48), and only their ratios to
+`u * u` are used, so the pair counts stay those of the model without the
+shape. Against 3000 points, for separations from `1e-5` to 2 halo radii, the
+ratios are accurate to 1e-6 for satellite concentrations up to 30, 4e-6 up to
+60 and 3e-4 up to 100; above 100 the integrals are refused (`ValueError`).
+They depend on the profile and the grids only: `HaloModel` keeps them (for the
+radii and concentrations it was built with), and the last eight sets are kept
+across models, so a scan of HOD or velocity parameters does not repeat them.
 
 A satellite's velocity about its halo is a mixture of Gaussians of different
 variances. Its variance is `sigma_s^2`, which is all the two-halo moments up
@@ -179,34 +185,65 @@ to third order need, but its fourth moment is `3 sigma_s^4 <S^4>` with
 `<S^4>` the mean over the halo's satellites (`jeans_shape_fourth_moment`:
 1.011 to 1.084 for concentrations 4 to 15, larger for less concentrated
 satellites). The excess is isotropic, so it adds to the fourth moments in the
-same way in every `profile_geometry`. Paper II left this factor out and found
-the model low between 1 and 20 Mpc/h.
+same way in every `profile_geometry`. Paper II left this factor out; there
+the model's response to the shape in the fourth moments was low between 1 and
+20 Mpc/h (its Section 6, options A and A + C).
+
+Results with a shape carry `residual_model =
+"independent_isotropic_gaussian_at_fixed_place"` in their assumptions (without
+one: `"independent_isotropic_gaussian"`), and `two_halo_satellite_variance =
+"halo_mean_with_fourth_moment_factor"`, or `"halo_mean"` when only second-order
+halo moments were given.
 
 Not covered:
 
 - A shape other than `"jeans"` is an error (`ValueError`), and so is a profile
-  that is not an `NFWProfile` (`NotImplementedError`): no shape is left out
-  silently.
-- In the finite-profile geometries (`convolved_second_order`,
-  `convolved_fourth_order`) the two-halo moments still use the variance
-  averaged over the halo. Pairs near a halo radius, or near the exclusion
-  scale, select satellites on one side of their halo, where the variance is
-  not the average; the size of this has not been measured. `host_center`
-  reads the halo moments at the galaxy separation and has no such selection.
+  that is not an `NFWProfile` with the NFW density (`NotImplementedError`): no
+  shape is left out silently.
+- The place of a satellite in pairs of two haloes. In every
+  `profile_geometry`, `host_center` included, the two-halo moments use the
+  variance averaged over all satellites of a halo. That is exact when the
+  place of a satellite in its halo says nothing about the galaxy of the other
+  halo, as for haloes placed at random (the two-halo validation below). Among
+  clustered haloes the pairs at a given separation select places: inside the
+  exclusion scale only satellites on the near side of their halo, away from
+  its centre, reach the other galaxy. The finite-profile geometries model
+  that selection for the positions and the halo velocities, not for the
+  variance; `host_center` does not model it at all. The third moments miss a
+  term of the same origin, `3 sigma_s^2` times the covariance of the halo
+  infall with `S^2` over the pairs. The size has not been measured on a
+  catalogue. A toy estimate from the review (one halo of radius 1.3 Mpc/h and
+  concentration 5.7, a central of another halo, a power-law `xi_hh` with a
+  sharp exclusion at 1.9 Mpc/h, `sigma_s` = 450 km/s on a halo `c20` of
+  (250 km/s)^2): the mean `S^2` of the satellites in such pairs is 0.79 and
+  0.91 at 1.0 and 1.6 Mpc/h, 1.03 at 2.2 and within 0.001 of one from 3 Mpc/h.
+  The central-satellite `c20` of such pairs is then 16 and 7 per cent below
+  the model's at 1.0 and 1.6 Mpc/h, 2.2 and 0.8 per cent above it at 2.2 and
+  2.6, and within 0.1 per cent of it from 3 Mpc/h; the fourth moment differs
+  by about twice as much. Without exclusion `c20` stays within 1.2 per cent
+  in the same toy.
 - A scatter of the halo dispersion at fixed mass: the models' fourth moments
   lack `fourth_moment_ratio`, with or without a shape.
 
-Size of the effect for haloes of `10^13.2` to `10^14.8 Msun/h` (radii 0.6 to
-2.1 Mpc/h, concentrations 7 to 5): the one-halo central-satellite second
-moment is 0.93, 1.15, 0.94 and 0.80 times the one without the shape at
-0.05, 0.3, 1 and 2 Mpc/h, and the fourth moment 0.81, 1.35, 0.92 and 0.64
-times; for satellite pairs 1.02, 1.11, 1.02, 0.93 and 1.06, 1.24, 1.06, 0.87.
+Size of the effect in the one-halo term, for the set-up of the validation
+below (haloes of `10^13.2` to `10^14.8 Msun/h`, as many per decade at every
+mass, radii 0.6 to 2.1 Mpc/h, concentrations 6.8 to 5.1; a median halo
+dispersion of 198 to 677 km/s without scatter, `alpha_c = 0.3`,
+`alpha_s = 0.9`, `eta = 1`): the central-satellite second moment is 0.93,
+1.15, 0.94 and 0.80 times the one without the shape at 0.05, 0.3, 1 and
+2 Mpc/h, and the fourth moment 0.81, 1.34, 0.91 and 0.64 times; for satellite
+pairs 1.02, 1.11, 1.02, 0.93 and 1.06, 1.24, 1.06, 0.87.
 
 Validation against mock galaxies drawn with the same scheme
 (`benchmarks/validate_radial_shape.py`, 2026-12-28; a smaller version runs in
-`tests/test_radial_shape.py`). One million haloes at random places, 3.2
-million central-satellite and 10 million satellite-satellite pairs in one
-halo, 12 bins between 0.03 and 2.4 Mpc/h, jackknife errors over haloes:
+`tests/test_radial_shape.py`). One million haloes at random places in a box
+of 1024 Mpc/h, masses `10^13.2` to `10^14.8 Msun/h` flat in the logarithm,
+Gaussian bulk velocities of 300 km/s per component; a Zheng HOD
+(`logMcut = 12.5`, `logM1 = 13.7`, `alpha = 1`, `sigma = 0.3`, `kappa = 1`);
+the halo dispersion `170 (M / 10^13)^(1/3)` km/s without scatter,
+`alpha_c = 0.3`, `alpha_s = 0.9`. That gives 3.2 million central-satellite and
+10 million satellite-satellite pairs in one halo, in 12 bins between 0.03 and
+2.4 Mpc/h, with jackknife errors over haloes:
 
 | mock | pairs | moments | chi2/n, 12 bins | all pairs: mock / model - 1 | model of the other kind: chi2/n | all pairs |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -232,7 +269,12 @@ for the first two mocks and the one with it for the third. Over the 60 cases
 the all-pairs ratio is at most 0.20 per cent from one and at most 1.3 times
 its error; chi2/n averages 1.16 (1.09, 1.27 and 1.12 for the three mocks),
 the largest single pull is 3.3, and the odd moments are zero within 3.5
-errors. The all-pairs second moment of central-satellite pairs hardly tells
+errors. The 60 cases are not independent: the three mocks have the same
+haloes and random seed, the two models are compared with the same galaxies,
+and the moments of one pair type share their pairs. The independent evidence
+is the second set of mocks below and, in the tests, 80 smaller mocks of
+other seeds (largest pull 4.6, largest chi2/n 3.9). The all-pairs second
+moment of central-satellite pairs hardly tells
 the two schemes apart, because the shape has unit mean over the satellites:
 the difference is in the dependence on separation.
 
@@ -243,9 +285,10 @@ between 3 and 12 Mpc/h, errors from the scatter of the realisations. With the
 factor `<S^4>` the second moments are -0.04 to -0.08 +- 0.05 per cent from
 the model and the fourth moments -0.08 to -0.17 +- 0.10 per cent; without it
 the fourth moments of the mock are 2.5 to 2.6 per cent (cs, 27 to 32 standard
-deviations) and 1.3 to 1.4 per cent (ss, 13 to 16) above the model. The
+deviations) and 1.3 to 1.4 per cent (ss, 13 to 16) above the model
+(`alpha_c = 0.2`, `alpha_s = 1`, concentration 12 for every halo). The
 haloes are placed at random, so this tests the factor and not the assumption
-that a satellite's place is independent of the other halo.
+that a satellite's place is independent of the other halo (see "Not covered").
 
 A second set of mocks (`--seed 7`) gives the same picture: chi2/n between 0.65
 and 2.2 (mean 1.14), all-pairs ratios within 0.45 per cent and 2.0 errors of
@@ -402,6 +445,9 @@ profile support, and exclusion resolution—not these ranges—set the final gri
 
 - Residual velocities are Gaussian, isotropic, zero mean, and independent as
   described above; assembly bias or environment-dependent residuals are absent.
+  With a radial shape a satellite's residual is Gaussian at its place only:
+  over a halo's satellites it is a mixture of Gaussians, with the fourth
+  moment `3 sigma_s^4 <S^4>`.
 - Satellite positions follow the supplied spherical profile. The one
   dependence of a satellite's velocity on its place that the models know is
   the radial shape of its dispersion (section "Satellite dispersion that

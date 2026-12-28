@@ -200,16 +200,25 @@ section "Satellite dispersion that depends on radius". In this model:
 - two-halo term, both `profile_geometry` modes and both `geometry_method`s:
   first to third moments unchanged; the fourth moments gain per bin
   `sigma_s_sq[b]^2 (<S^4>_b - 1)` for each satellite of the pair, with
-  `<S^4>_b` averaged over the bin with abundance times satellite occupation;
+  `<S^4>_b` averaged over the bin's mass nodes with abundance times satellite
+  occupation. The spread inside a bin is not represented: neither that of
+  `sigma_s^4` about `sigma_s_sq[b]^2` (left out of the binned fourth moments
+  with or without a shape; for bins of 0.2, 0.4 and 0.8 dex between
+  `10^13.5` and `10^14.5 Msun/h` it is about 0.3, 1.3 and 4 times the shape's
+  excess when the dispersion grows as the cube root of the mass) nor its
+  correlation with `<S^4>` (the excess used is 0.995, 0.98 and 0.94 of the
+  exact one for those widths);
 - pair densities, `xi_gg` and the coverage and error-budget reports do not
   change; the result assumptions gain `satellite_radial_shape`;
-- needs `profile=NFWProfile(...)`; another profile or another shape name is
-  an error.
+- needs `profile=NFWProfile(...)` with the NFW density; another profile, a
+  subclass that replaces `u_r` or `u_k`, or another shape name is an error.
+  The satellites' concentration is `concentration_bias` times the halo's;
+- `liulu_ingredients().conventions` gains `satellite_radial_shape`.
 
 The shape moments depend on the mass nodes, the separations, the profile and
 the cosmology, not on the HOD or the variances: the last eight sets are kept
 (by value), so a model rebuilt for each parameter vector with the same haloes
-pays for them once (about 1.5 s for 20 bins of 64 nodes and 40
+pays for them once (about 1.8 s for 20 bins of 64 nodes and 40
 separations).
 
 ## Validation status

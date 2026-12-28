@@ -42,18 +42,20 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
+import threading
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.interpolate import CubicSpline
 
-from .jeans import nfw_jeans_dispersion_sq
+from .jeans import _outer_integral
 from .profiles import NFWProfile
 
 __all__ = [
     "RADIAL_SHAPES",
     "OneHaloShapeMoments",
     "jeans_shape_fourth_moment",
+    "nfw_concentration_ratio",
     "one_halo_shape_moments",
     "profile_shape_moments",
     "radial_shape_of",
@@ -69,6 +71,7 @@ RADIAL_SHAPES = ("jeans",)
 _TABLE_RANGE = (1.0e-7, 1.0e4)
 _TABLE_SIZE = 8001
 _MIN_X = 1.0e-6          # the shape is read no closer to the centre than this fraction of the halo radius
+_MAX_PAIR_CONCENTRATION = 100.0     # the satellite-pair integrals are checked up to this satellite concentration
 _CHUNK_ELEMENTS = 2_000_000
 
 
@@ -140,8 +143,10 @@ class _ShapeTable:
 def _jeans_table(eta: float) -> _ShapeTable:
     """The Jeans shape for satellites of ``eta`` times their halo's concentration (kept for the last few ``eta``)."""
     y = np.geomspace(*_TABLE_RANGE, _TABLE_SIZE)
-    # for a halo of concentration 1 / eta the satellites' scale radius is the halo radius: x = y
-    return _ShapeTable(y, nfw_jeans_dispersion_sq(y, 1.0 / eta, eta))
+    # The Jeans dispersion of annyun.jeans is y (1 + y)^2 F(y; eta) times a factor of the halo. F is read at the
+    # table's own radii: going through a halo of concentration 1 / eta would multiply them by eta * (1 / eta), which
+    # is not always one in floating point and then leaves the first node outside the range of F.
+    return _ShapeTable(y, y * (1.0 + y) ** 2 * _outer_integral(y, eta))
 
 
 def _table(radial_shape: str, eta: float) -> _ShapeTable:
@@ -229,6 +234,7 @@ class OneHaloShapeMoments:
 
 _MOMENTS_CACHE: OrderedDict[str, OneHaloShapeMoments] = OrderedDict()
 _MOMENTS_CACHE_SIZE = 8
+_MOMENTS_CACHE_LOCK = threading.Lock()
 
 
 def one_halo_shape_moments(
@@ -253,9 +259,12 @@ def one_halo_shape_moments(
     eta : float
         The satellites' concentration over the halo's (``NFWProfile.concentration_bias``).
     quadrature_points : int
-        Gauss-Legendre points per panel of the integral over the place of one satellite (four panels, split where
-        the limits of the inner integral change branch). With 48 the ratios are converged to 3e-6 (2e-5 with 32,
-        2e-3 with 16).
+        Gauss-Legendre points per panel of the integral over the place of one satellite (five panels, split where
+        the limits of the inner integral change branch and at the scale radius). Accuracy of the three
+        satellite-pair ratios against 3000 points, for separations from ``1e-5 R`` to ``2 R``: with 48 points 1e-6
+        for satellite concentrations up to 30, 4e-6 up to 60 and 3e-4 up to 100; with 32 points 3e-6 and with 16
+        points 1e-4, both up to 15. Satellite concentrations above 100 are refused: the integrals lose accuracy
+        there (per cent at 1000).
 
     The last results are kept (by the values of the arguments), so a model rebuilt with the same haloes does not
     repeat the integrals.
@@ -263,7 +272,7 @@ def one_halo_shape_moments(
     r = np.asarray(r, dtype=float)
     radius = np.asarray(radius, dtype=float)
     a = np.asarray(concentration, dtype=float)
-    if r.ndim != 1 or np.any(~np.isfinite(r)) or np.any(r <= 0.0):
+    if r.ndim != 1 or r.size == 0 or np.any(~np.isfinite(r)) or np.any(r <= 0.0):
         raise ValueError("separations must be a 1D array of positive finite values")
     if radius.ndim != 1 or radius.shape != a.shape:
         raise ValueError("radius and concentration must be 1D arrays of one length")
@@ -274,6 +283,11 @@ def one_halo_shape_moments(
         raise ValueError("quadrature_points must be at least 4")
     table = _table(radial_shape, eta) if _shape_table is None else _shape_table
     table.check_concentration(a)
+    if np.any(a > _MAX_PAIR_CONCENTRATION):
+        raise ValueError(
+            f"satellite concentrations above {_MAX_PAIR_CONCENTRATION:g} are outside the range in which the "
+            "satellite-pair integrals of the radial shape are accurate"
+        )
 
     key = None
     if _shape_table is None:
@@ -282,10 +296,11 @@ def one_halo_shape_moments(
             digest.update(np.ascontiguousarray(array).tobytes())
         digest.update(repr((radial_shape, float(eta), n_q, r.size, a.size)).encode())
         key = digest.hexdigest()
-        cached = _MOMENTS_CACHE.get(key)
-        if cached is not None:
-            _MOMENTS_CACHE.move_to_end(key)
-            return cached
+        with _MOMENTS_CACHE_LOCK:
+            cached = _MOMENTS_CACHE.get(key)
+            if cached is not None:
+                _MOMENTS_CACHE.move_to_end(key)
+                return cached
 
     norm = table.norm(a)
     t = r[None, :] / radius[:, None]                             # separation over the halo radius
@@ -295,7 +310,7 @@ def one_halo_shape_moments(
     mean = np.ones(t.shape)
     square = np.ones(t.shape)
     product = np.ones(t.shape)
-    step = max(1, _CHUNK_ELEMENTS // (r.size * 4 * n_q))
+    step = max(1, _CHUNK_ELEMENTS // (r.size * 5 * n_q))
     for start in range(0, a.size, step):
         rows = slice(start, min(start + step, a.size))
         a_rows = a[rows, None]
@@ -304,10 +319,20 @@ def one_halo_shape_moments(
         rho = np.where(has_pairs, a_rows * t[rows], a_rows)      # separation in scale radii (filler without pairs)
         # The integrand over the place y of the first satellite is smooth in pieces only: the limits of the inner
         # integral change branch at y = a - rho (the upper limit reaches the halo radius), y = rho (|rho - y|) and
-        # y = rho - a (the shells start to overlap).
+        # y = rho - a (the shells start to overlap). A fifth panel ends at the scale radius (y = 1), where the
+        # profile's weight 1 / (1 + y)^2 turns over: without it a concentrated halo has that turn-over inside one
+        # long panel (errors of 1e-4 at small separations for a concentration of 15, of 4 per cent for 200).
         full = np.broadcast_to(a_rows, rho.shape)
         breaks = np.sort(
-            np.stack([np.clip(full - rho, 0.0, full), np.clip(rho, 0.0, full), np.clip(rho - full, 0.0, full)], axis=-1),
+            np.stack(
+                [
+                    np.clip(full - rho, 0.0, full),
+                    np.clip(rho, 0.0, full),
+                    np.clip(rho - full, 0.0, full),
+                    np.minimum(1.0, full),
+                ],
+                axis=-1,
+            ),
             axis=-1,
         )
         edges = np.concatenate([np.zeros(rho.shape + (1,)), breaks, full[..., None]], axis=-1)
@@ -339,10 +364,35 @@ def one_halo_shape_moments(
     for name in ("central_satellite", "satellite_mean", "satellite_square", "satellite_product", "halo_fourth_moment"):
         getattr(result, name).setflags(write=False)
     if key is not None:
-        _MOMENTS_CACHE[key] = result
-        while len(_MOMENTS_CACHE) > _MOMENTS_CACHE_SIZE:
-            _MOMENTS_CACHE.popitem(last=False)
+        with _MOMENTS_CACHE_LOCK:
+            _MOMENTS_CACHE[key] = result
+            while len(_MOMENTS_CACHE) > _MOMENTS_CACHE_SIZE:
+                _MOMENTS_CACHE.popitem(last=False)
     return result
+
+
+def nfw_concentration_ratio(radial_shape: str, profile: object) -> float:
+    """``eta`` of a model's satellite profile, after checking that the profile is one the shape is defined for.
+
+    The Jeans shape is that of NFW tracers in an NFW halo, and its unit mean holds over satellites that follow that
+    density: a profile that is not an :class:`~annyun.profiles.NFWProfile`, or a subclass that replaces its density
+    (``u_r`` or ``u_k``), is refused. A subclass may change the concentrations. ``eta`` is read from
+    ``profile.concentration_bias``, as :func:`annyun.populate.populate_hod` does: the halo's own concentration is
+    taken as the satellites' (``profile.c_and_R``) over ``eta``.
+    """
+    if radial_shape not in RADIAL_SHAPES:
+        raise ValueError(f"radial_shape must be one of {RADIAL_SHAPES}; got {radial_shape!r}")
+    kind = type(profile)
+    if not isinstance(profile, NFWProfile):
+        reason = f"not {kind.__name__}"
+    elif kind.u_r is not NFWProfile.u_r or kind.u_k is not NFWProfile.u_k:
+        reason = f"and {kind.__name__} replaces its density (u_r or u_k)"
+    else:
+        return float(profile.concentration_bias)
+    raise NotImplementedError(
+        f"radial_shape={radial_shape!r} is the dispersion of satellites on an NFW profile, normalised over "
+        f"them: it needs an annyun.NFWProfile, {reason}"
+    )
 
 
 def profile_shape_moments(
@@ -357,22 +407,15 @@ def profile_shape_moments(
 ) -> OneHaloShapeMoments:
     """:func:`one_halo_shape_moments` for the haloes of masses ``logM`` and the satellite profile of a model.
 
-    The Jeans shape is that of NFW tracers in an NFW halo, and its unit mean holds over satellites that follow the
-    profile: any other profile is refused.
+    Any profile but an NFW one is refused (:func:`nfw_concentration_ratio`).
     """
-    if radial_shape not in RADIAL_SHAPES:
-        raise ValueError(f"radial_shape must be one of {RADIAL_SHAPES}; got {radial_shape!r}")
-    if not isinstance(profile, NFWProfile):
-        raise NotImplementedError(
-            f"radial_shape={radial_shape!r} is the dispersion of satellites on an NFW profile, normalised over "
-            f"them: it needs an annyun.NFWProfile, not {type(profile).__name__}"
-        )
+    eta = nfw_concentration_ratio(radial_shape, profile)
     concentration, radius = profile.c_and_R(np.asarray(logM, dtype=float), z, cosmo)
     return one_halo_shape_moments(
         r,
         radius=radius,
         concentration=concentration,
-        eta=float(getattr(profile, "concentration_bias", 1.0)),
+        eta=eta,
         radial_shape=radial_shape,
         quadrature_points=quadrature_points,
     )

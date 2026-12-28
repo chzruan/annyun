@@ -511,9 +511,10 @@ def test_binned_and_point_models_agree_on_the_one_halo_moments_with_the_shape():
 # against mock galaxies drawn with the same scheme
 # ---------------------------------------------------------------------------------------------------------------------
 
-MOCK = dict(n_halo=60_000, box=1024.0, lo=13.2, hi=14.8, bulk_sigma=300.0)
+MOCK = dict(n_halo=200_000, box=1024.0, lo=13.2, hi=14.8, bulk_sigma=300.0)
 MOCK_HOD = ZhengHOD(logMcut=12.5, logM1=13.7, alpha=1.0, sigma=0.3, kappa=1.0)
-R_EDGES = np.geomspace(0.05, 2.2, 11)
+R_EDGES = np.geomspace(0.08, 2.2, 9)
+JACKKNIFE_GROUPS = 50
 EVEN = ("m20", "m02", "m40", "m22", "m04")
 ODD = ("m10", "m30", "m12")
 
@@ -549,8 +550,9 @@ def _compare(galaxies, right, wrong):
     out = {}
     for pair in ("cs", "ss"):
         first, second = mock.one_halo_pairs(galaxies, pair)
-        values, errors, counts = mock.measure_moments(galaxies, first, second, MOCK["box"], R_EDGES)
-        assert counts.min() > 100
+        values, errors, counts = mock.measure_moments(galaxies, first, second, MOCK["box"], R_EDGES,
+                                                      n_groups=JACKKNIFE_GROUPS)
+        assert counts.min() > 1000
         expected = mock.bin_average(right.one_halo.channel(pair), R_EDGES)
         other = mock.bin_average(wrong.one_halo.channel(pair), R_EDGES)
         for name in EVEN:
@@ -562,11 +564,17 @@ def _compare(galaxies, right, wrong):
 
 
 def _assert_right_and_not_wrong(pulls):
+    """The limits are set from 80 other mocks of this size (40 seeds, satellites of the hosts' concentration and of
+    half of it), so that the seed does not decide the outcome: for the right model the largest ``|pull|`` of a mock was
+    at most 4.6 and its largest ``chi^2`` per bin at most 3.9 (jackknife errors of fourth moments have heavy tails, and
+    the test's point model is 0.03 to 0.17 per cent high from its mass grid). A model 5 per cent high in the fourth
+    moments had a ``chi^2`` per bin of at least 34 in every mock, one 2 per cent high of 4.4 to 25 (median 11), and
+    the other scheme of at least 127."""
     for (pair, name), (right, wrong) in pulls.items():
-        assert np.max(np.abs(right)) < 4.5, (pair, name, right)
-        assert np.mean(right**2) < 3.0, (pair, name, right)
+        assert np.max(np.abs(right)) < 5.5, (pair, name, right)
+        assert np.mean(right**2) < 5.0, (pair, name, right)
         # the other scheme is far from these galaxies: the comparison can tell the two apart
-        assert np.mean(wrong**2) > 15.0, (pair, name, wrong)
+        assert np.mean(wrong**2) > 50.0, (pair, name, wrong)
 
 
 @pytest.mark.parametrize("eta", [1.0, 0.5])
@@ -671,3 +679,320 @@ def test_two_halo_fourth_moments_against_mock_galaxies():
             assert np.all(values[name] - without[name] > 4.0 * errors[name]), (pair, name)      # the factor is seen
         for name in ODD:
             assert np.all(np.abs(values[name]) < 4.5 * errors[name]), (pair, name)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# after the review of 2026-12-28: what the tests above could not see
+# ---------------------------------------------------------------------------------------------------------------------
+
+def test_shape_table_for_any_concentration_ratio():
+    """The table is built at its own radii: ``eta * (1 / eta)`` is not always one in floating point, and going through
+    a halo of concentration ``1 / eta`` used to leave the first node outside the Jeans integral for one ``eta`` in
+    eight (0.36, 0.72, 0.91, 1.27, ...)."""
+    rng = np.random.default_rng(3)
+    x = np.geomspace(1.0e-6, 1.0, 60)
+    for eta in np.concatenate([[0.36, 0.41, 0.47, 0.72, 0.73, 0.79, 0.82, 0.87, 0.91, 0.94, 0.95, 1.27, 1.29, 1.44],
+                               rng.uniform(0.2, 5.0, 40)]):
+        eta = float(eta)
+        table = radial_shape._jeans_table(eta)
+        a = eta * 6.0
+        np.testing.assert_allclose(table.norm(a) * table.g(a * x), jeans_shape_sq(x, 6.0, eta), rtol=1e-6)
+        assert 1.0 < float(jeans_shape_fourth_moment(6.0, eta)) < 1.5
+    profile = NFWProfile("duffy08", "200m", concentration_bias=0.72)
+    result = _point_model(profile).galaxy_velocity_moments(POINT_HOD, _halo_moments(HALO_VALUES), _scheme("jeans"))
+    assert np.all(np.isfinite(result.one_halo.ss.J40))
+
+
+def test_satellite_pair_variance_against_sampled_pairs():
+    """The mean and the mean square of ``S_1^2 + S_2^2`` over sampled pairs, against what the models integrate: the
+    way the three convolutions are put together, not only each of them."""
+    c_halo, radius, eta = 9.0, 1.0, 1.0
+    rng = np.random.default_rng(17)
+    n = 600_000
+
+    def draw():
+        distance = sample_nfw_radius(rng.uniform(size=n), np.full(n, eta * c_halo), np.full(n, radius))
+        direction = rng.normal(size=(n, 3))
+        direction /= np.linalg.norm(direction, axis=1)[:, None]
+        return distance, distance[:, None] * direction
+
+    (d1, x1), (d2, x2) = draw(), draw()
+    separation = np.linalg.norm(x2 - x1, axis=1)
+    total = (jeans_shape_sq(np.clip(d1 / radius, 1e-6, 1.0), c_halo, eta)
+             + jeans_shape_sq(np.clip(d2 / radius, 1e-6, 1.0), c_halo, eta))
+    grid = np.geomspace(0.5 * separation.min(), 2.0 * radius, 400)
+    moments = one_halo_shape_moments(grid, radius=[radius], concentration=[eta * c_halo], eta=eta)
+    variance, variance_sq = moments.pair_variance_moments("ss", [0.0], [1.0])
+    edges = np.geomspace(0.06 * radius, 1.999 * radius, 9)
+    which = np.digitize(separation, edges) - 1
+    rejected = {"square of the mean": 0, "no product term": 0}
+    for index in range(edges.size - 1):
+        use = which == index
+        assert use.sum() > 2000
+        at = np.log(separation[use])
+        for sampled, expected in ((total[use], variance[0]), (total[use] ** 2, variance_sq[0])):
+            difference = sampled - np.interp(at, np.log(grid), expected)
+            assert abs(difference.mean()) < 4.0 * difference.std() / np.sqrt(use.sum())
+        # two wrong ways of putting the mean square together, which a fourth moment would otherwise have to tell apart
+        error = np.std(total[use] ** 2) / np.sqrt(use.sum())
+        wrong_1 = np.interp(at, np.log(grid), variance[0] ** 2)
+        wrong_2 = np.interp(at, np.log(grid), 4.0 * moments.satellite_square[0])
+        rejected["square of the mean"] += abs(np.mean(total[use] ** 2 - wrong_1)) > 4.0 * error
+        rejected["no product term"] += abs(np.mean(total[use] ** 2 - wrong_2)) > 4.0 * error
+    assert rejected["square of the mean"] >= 4 and rejected["no product term"] >= 4, rejected
+
+
+def test_shape_moments_are_kept_by_value_and_refuse_what_is_out_of_range():
+    r = np.geomspace(0.05, 3.0, 12)
+    radius, concentration = np.array([0.8, 1.6]), np.array([8.0, 5.0])
+    first = one_halo_shape_moments(r, radius=radius, concentration=concentration)
+    # nothing but the same values gives the kept result
+    wider = one_halo_shape_moments(r, radius=1.1 * radius, concentration=concentration)
+    other_eta = one_halo_shape_moments(r, radius=radius, concentration=concentration, eta=0.5)
+    swapped = one_halo_shape_moments(r, radius=radius[::-1].copy(), concentration=concentration)
+    for other in (wider, other_eta, swapped):
+        assert other is not first
+        assert not np.allclose(other.satellite_mean, first.satellite_mean, rtol=1e-3)
+    assert not np.allclose(other_eta.halo_fourth_moment, first.halo_fourth_moment, rtol=1e-3)
+    assert one_halo_shape_moments(r, radius=radius, concentration=concentration) is first
+    with pytest.raises(ValueError, match="positive finite"):
+        one_halo_shape_moments([], radius=radius, concentration=concentration)
+    with pytest.raises(ValueError, match="above 100"):
+        one_halo_shape_moments(r, radius=radius, concentration=[8.0, 150.0])
+    # the accuracy stated for concentrated haloes and small separations
+    small = np.array([1e-5, 1e-3, 0.1, 1.0])
+    for c in (7.0, 30.0):
+        coarse = one_halo_shape_moments(small, radius=[1.0], concentration=[c])
+        fine = one_halo_shape_moments(small, radius=[1.0], concentration=[c], quadrature_points=600)
+        for name in SHAPE_FIELDS[1:]:
+            np.testing.assert_allclose(getattr(coarse, name), getattr(fine, name), rtol=2e-6)
+
+
+def test_the_shape_needs_the_nfw_density_and_the_profile_the_model_was_built_with():
+    class OtherDensity(NFWProfile):
+        """An NFW profile by name only."""
+
+        def u_r(self, r, logM, z, cosmo):
+            _, radius = self.c_and_R(logM, z, cosmo)
+            width = 0.3 * np.asarray(radius)[:, None]
+            return (2.0 * np.pi * width**2) ** -1.5 * np.exp(-0.5 * (np.asarray(r)[None, :] / width) ** 2)
+
+    with pytest.raises(NotImplementedError, match="OtherDensity replaces its density"):
+        _point_model(OtherDensity()).galaxy_velocity_moments(POINT_HOD, _halo_moments(HALO_VALUES), _scheme("jeans"))
+    with pytest.raises(NotImplementedError, match="OtherDensity replaces its density"):
+        _binned_model(_binned_inputs(HALO_VALUES), _scheme("jeans"), profile=OtherDensity())
+    # a profile changed in place after the model was built reaches neither its pair kernels nor the shape
+    profile = NFWProfile("duffy08", "200m")
+    model = _point_model(profile)
+    before = model.galaxy_velocity_moments(POINT_HOD, _halo_moments(HALO_VALUES), _scheme("jeans"))
+    profile.concentration_bias = 0.5
+    model._shape_moments_cache.clear()
+    after = model.galaxy_velocity_moments(POINT_HOD, _halo_moments(HALO_VALUES), _scheme("jeans"))
+    for name in ("cs", "ss"):
+        for field in ("D", "J20", "J22"):
+            np.testing.assert_array_equal(getattr(after.one_halo.channel(name), field),
+                                          getattr(before.one_halo.channel(name), field))
+    np.testing.assert_array_equal(after.two_halo.ss.J40, before.two_halo.ss.J40)
+
+
+def _excess_by_linearity(run, n_mass, excess):
+    """What each two-halo channel must gain in ``J22``: ``sum of weights x (excess of member 1 + of member 2)``.
+
+    ``J20`` is linear in the satellites' variance with exactly those weights, so the model without a shape, given the
+    excess as the satellites' variance, returns the sum in every geometry, with the excess on the member that is a
+    satellite. ``run(sigma_c_sq, sigma_s_sq)`` evaluates that model.
+    """
+    with_excess, without = run(np.zeros(n_mass), excess), run(np.zeros(n_mass), np.zeros(n_mass))
+    return {name: with_excess.two_halo.channel(name).J20 - without.two_halo.channel(name).J20
+            for name in ("cc", "cs", "sc", "ss")}
+
+
+def _assert_two_halo_excess(flat, shaped, expected):
+    for name in ("cc", "cs", "sc", "ss"):
+        a, b = flat.two_halo.channel(name), shaped.two_halo.channel(name)
+        for field in LOWER:
+            np.testing.assert_array_equal(getattr(b, field), getattr(a, field))
+        scale = np.max(np.abs(expected["ss"]))
+        np.testing.assert_allclose(b.J22 - a.J22, expected[name], rtol=1e-8, atol=1e-9 * scale)
+        np.testing.assert_allclose(b.J40 - a.J40, 3.0 * expected[name], rtol=1e-8, atol=3e-9 * scale)
+        np.testing.assert_allclose(b.J04 - a.J04, 3.0 * expected[name], rtol=1e-8, atol=3e-9 * scale)
+    # the sample has centrals and satellites in different haloes: the two members of a cs pair are told apart
+    assert np.all(expected["cc"] == 0.0)
+    assert np.max(np.abs(expected["cs"])) > 0.0
+    np.testing.assert_allclose(expected["ss"], 2.0 * expected["cs"] * shaped.two_halo.ss.D
+                               / np.where(shaped.two_halo.cs.D > 0, shaped.two_halo.cs.D, 1.0), rtol=1.0)
+
+
+# centrals in low-mass haloes, satellites in massive ones: the satellite's halo is not the central's
+SPLIT_HOD = ZhengHOD(logMcut=13.1, logM1=14.3, alpha=1.6, sigma=0.2, kappa=1.0)
+
+
+@pytest.mark.parametrize("geometry", ["host_center", "convolved_fourth_order"])
+def test_point_model_puts_the_excess_on_the_satellite_of_each_pair(geometry):
+    """Dispersion and concentration that depend on mass, satellites of their own concentration: the excess of a
+    central-satellite pair must be that of the satellite's halo, in ``cs`` and in ``sc``."""
+    eta = 0.5
+    profile = NFWProfile("duffy08", "200m", concentration_bias=eta)
+    model = _point_model(profile, fourier=geometry != "host_center")
+    halo = _halo_moments(HALO_VALUES)
+    flat = model.galaxy_velocity_moments(SPLIT_HOD, halo, _scheme(None), profile_geometry=geometry)
+    shaped = model.galaxy_velocity_moments(SPLIT_HOD, halo, _scheme("jeans"), profile_geometry=geometry)
+    sigma_s_sq = (0.9 * mock.median_dispersion(model.logM)) ** 2
+    fourth = jeans_shape_fourth_moment(profile.host_c_and_R(model.logM, Z, COSMO)[0], eta)
+    excess = sigma_s_sq**2 * (fourth - 1.0)
+    assert excess.max() > 30.0 * excess.min()
+    expected = _excess_by_linearity(
+        lambda sigma_c_sq, sigma_s_sq: model.galaxy_velocity_moments(
+            SPLIT_HOD, halo, sigma_c_sq=sigma_c_sq, sigma_s_sq=sigma_s_sq, profile_geometry=geometry),
+        model.logM.size, excess)
+    _assert_two_halo_excess(flat, shaped, expected)
+    # the wrong member would give a different sum: the test can tell
+    swapped = _excess_by_linearity(
+        lambda sigma_c_sq, sigma_s_sq: model.galaxy_velocity_moments(
+            SPLIT_HOD, halo, sigma_c_sq=sigma_s_sq, sigma_s_sq=sigma_c_sq, profile_geometry=geometry),
+        model.logM.size, excess)
+    assert np.all(np.abs(swapped["cs"] - expected["cs"]) > 0.2 * np.abs(expected["cs"]))
+
+
+@pytest.mark.parametrize("geometry,method", [("host_center", "operator"), ("convolved_fourth_order", "operator"),
+                                             ("convolved_fourth_order", "lattice")])
+def test_binned_model_puts_the_excess_on_the_satellite_of_each_pair(geometry, method):
+    eta = 0.5
+    # the offset kernels of the finite-profile geometry need a concentrated profile on this offset grid
+    profile = (NFWProfile("duffy08", "200m", concentration_bias=eta) if geometry == "host_center"
+               else FixedConcentrationNFW(14.0, concentration_bias=eta))
+    inputs = _binned_inputs(HALO_VALUES, xi=lambda r: (r / 6.0) ** -1.6, n_bins=4)
+    n_bins = inputs.binning.n_bins
+
+    def build(dispersions):
+        return BinnedHaloModel(inputs, SPLIT_HOD, cosmo=COSMO, profile=profile, dispersions=dispersions,
+                               support_occupancy_tolerance=np.inf, profile_geometry=geometry, geometry_method=method,
+                               offset_grid=(1e-4, 50.0, 512), quadrature_points=12, one_halo_quadrature_points=32)
+
+    flat_model = build(_scheme(None))
+    flat = flat_model.galaxy_velocity_moments()
+    shaped = build(_scheme("jeans")).galaxy_velocity_moments()
+    # per bin, written out: the bin's variance squared times the mean of <S^4> - 1 over its satellites
+    nodes = flat_model._nodes.reshape(n_bins, -1)
+    weight = (flat_model._node_weights * flat_model._node_density).reshape(n_bins, -1) * SPLIT_HOD.N_s(nodes)
+    fourth = jeans_shape_fourth_moment(profile.host_c_and_R(nodes.ravel(), Z, COSMO)[0], eta).reshape(n_bins, -1)
+    excess = flat_model.weights.sigma_s_sq**2 * (np.sum(weight * fourth, axis=1) / np.sum(weight, axis=1) - 1.0)
+    assert excess.max() > 5.0 * excess.min() > 0.0
+    expected = _excess_by_linearity(
+        lambda sigma_c_sq, sigma_s_sq: build(PerBinVelocityDispersions(
+            sigma_c_sq=sigma_c_sq, sigma_s_sq=sigma_s_sq)).galaxy_velocity_moments(), n_bins, excess)
+    _assert_two_halo_excess(flat, shaped, expected)
+    if method == "lattice":                                      # the slow reference evaluation: one comparison
+        return
+    swapped = _excess_by_linearity(
+        lambda sigma_c_sq, sigma_s_sq: build(PerBinVelocityDispersions(
+            sigma_c_sq=sigma_s_sq, sigma_s_sq=sigma_c_sq)).galaxy_velocity_moments(), n_bins, excess)
+    use = shaped.two_halo.cs.valid & (shaped.two_halo.cs.D > 0)
+    assert np.all(np.abs(swapped["cs"] - expected["cs"])[use] > 0.2 * np.abs(expected["cs"])[use])
+
+
+def test_routes_that_take_the_shape_without_fourth_moments():
+    second = {name: HALO_VALUES[name] for name in ("m10", "c20", "c02")}
+    # the point model with halo moments of second order, in the second-order finite-profile geometry
+    model = _point_model(NFWProfile("duffy08", "200m"), fourier=True)
+    flat = model.galaxy_velocity_moments(POINT_HOD, _halo_moments(second), _scheme(None),
+                                         profile_geometry="convolved_second_order")
+    shaped = model.galaxy_velocity_moments(POINT_HOD, _halo_moments(second), _scheme("jeans"),
+                                           profile_geometry="convolved_second_order")
+    host = model.galaxy_velocity_moments(POINT_HOD, _halo_moments(second), _scheme("jeans"))
+    assert shaped.assumptions["two_halo_satellite_variance"] == "halo_mean"
+    assert shaped.assumptions["residual_model"] == "independent_isotropic_gaussian_at_fixed_place"
+    assert flat.assumptions["residual_model"] == "independent_isotropic_gaussian"
+    for name in ("cs", "ss"):
+        np.testing.assert_array_equal(shaped.one_halo.channel(name).J20, host.one_halo.channel(name).J20)
+        assert not np.allclose(shaped.one_halo.channel(name).J20, flat.one_halo.channel(name).J20, rtol=1e-3)
+        assert shaped.one_halo.channel(name).J40 is None and shaped.two_halo.channel(name).J40 is None
+        for field in ("D", "J10", "J20", "J02"):
+            np.testing.assert_array_equal(getattr(shaped.two_halo.channel(name), field),
+                                          getattr(flat.two_halo.channel(name), field))
+    # the binned model with tables of second order
+    full = _binned_inputs(HALO_VALUES)
+    low = _binned_inputs(second)
+    a = _binned_model(full, _scheme("jeans")).galaxy_velocity_moments()
+    b = _binned_model(low, _scheme("jeans")).galaxy_velocity_moments()
+    assert b.assumptions["two_halo_satellite_variance"] == "halo_mean"
+    assert a.assumptions["two_halo_satellite_variance"] == "halo_mean_with_fourth_moment_factor"
+    for name in ("cs", "ss"):
+        np.testing.assert_array_equal(b.one_halo.channel(name).J20, a.one_halo.channel(name).J20)
+        np.testing.assert_array_equal(b.two_halo.channel(name).J20, a.two_halo.channel(name).J20)
+        assert b.one_halo.channel(name).J40 is None and b.two_halo.channel(name).J40 is None
+
+
+def test_binned_model_with_cell_constant_occupations_takes_the_shape():
+    """The cell-constant route: the occupation and the variances of a bin are those of its midpoint; the one-halo
+    term and the mean of ``<S^4>`` stay on the mass nodes."""
+    inputs = _binned_inputs(HALO_VALUES)
+    n_bins = inputs.binning.n_bins
+    variances = dict(sigma_c_sq=np.full(n_bins, 60.0**2), sigma_s_sq=np.linspace(250.0, 400.0, n_bins) ** 2)
+    profile = NFWProfile("duffy08", "200m", concentration_bias=0.5)
+
+    def build(shape):
+        return BinnedHaloModel(inputs, POINT_HOD, cosmo=COSMO, profile=profile,
+                               dispersions=PerBinVelocityDispersions(radial_shape=shape, **variances),
+                               occupation_weighting="cell-constant", support_occupancy_tolerance=np.inf,
+                               quadrature_points=12)
+
+    shaped_model = build("jeans")
+    flat, shaped = build(None).galaxy_velocity_moments(), shaped_model.galaxy_velocity_moments()
+    assert shaped.assumptions["occupation_weighting"] == "cell-constant"
+    nodes = shaped_model._nodes.reshape(n_bins, -1)
+    weight = (shaped_model._node_weights * shaped_model._node_density).reshape(n_bins, -1) * POINT_HOD.N_s(nodes)
+    fourth = jeans_shape_fourth_moment(profile.host_c_and_R(nodes.ravel(), Z, COSMO)[0], 0.5).reshape(n_bins, -1)
+    np.testing.assert_allclose(
+        shaped_model._satellite_fourth_excess(),
+        variances["sigma_s_sq"] ** 2 * (np.sum(weight * fourth, axis=1) / np.sum(weight, axis=1) - 1.0), rtol=1e-12)
+    for name in ("cs", "ss"):
+        a, b = flat.one_halo.channel(name), shaped.one_halo.channel(name)
+        np.testing.assert_array_equal(b.D, a.D)
+        assert not np.allclose(b.J20, a.J20, rtol=1e-3)
+        np.testing.assert_array_equal(shaped.two_halo.channel(name).J20, flat.two_halo.channel(name).J20)
+        assert np.all(shaped.two_halo.channel(name).J22 >= flat.two_halo.channel(name).J22)
+    assert np.any(shaped.two_halo.ss.J22 > flat.two_halo.ss.J22)
+
+
+def test_results_say_that_the_residuals_follow_a_shape():
+    inputs = _binned_inputs(HALO_VALUES)
+    for shape, label in ((None, "independent_isotropic_gaussian"),
+                         ("jeans", "independent_isotropic_gaussian_at_fixed_place")):
+        point = _point_model(NFWProfile()).galaxy_velocity_moments(POINT_HOD, _halo_moments(HALO_VALUES), _scheme(shape))
+        model = _binned_model(inputs, _scheme(shape))
+        binned = model.galaxy_velocity_moments()
+        for result in (point, binned):
+            assert result.assumptions["residual_model"] == label
+            assert result.one_halo.cs.assumptions["residual_model"] == label
+            assert result.two_halo.ss.assumptions["residual_model"] == label
+        # centrals are Gaussian with or without the shape
+        assert point.two_halo.cc.assumptions["residual_model"] == "independent_isotropic_gaussian"
+        assert ("satellite_radial_shape" in model.liulu_ingredients().conventions) == (shape is not None)
+
+
+def test_mock_measurement_of_known_moments():
+    """The measurement itself: pairs with a relative velocity ``a`` along the separation plus isotropic Gaussian
+    scatter ``s`` across it only, so that every moment is known, the mixed ones included."""
+    rng = np.random.default_rng(23)
+    n, box, a, s = 200_000, 500.0, 120.0, 80.0
+    first, second = np.arange(n), np.arange(n, 2 * n)
+    position = rng.uniform(0.0, box, (n, 3))
+    direction = rng.normal(size=(n, 3))
+    direction /= np.linalg.norm(direction, axis=1)[:, None]
+    across = rng.normal(0.0, s, (n, 3))
+    across -= np.einsum("ij,ij->i", across, direction)[:, None] * direction
+    velocity = a * direction + across
+    distance = rng.uniform(1.0, 3.0, n)
+    galaxies = {name: np.concatenate([position[:, i], (position[:, i] + distance * direction[:, i]) % box])
+                for i, name in enumerate(("x", "y", "z"))}
+    galaxies.update({name: np.concatenate([np.zeros(n), velocity[:, i]]) for i, name in enumerate(("vx", "vy", "vz"))})
+    galaxies["host_idx"] = np.concatenate([first, first])
+    values, errors, counts = mock.measure_moments(galaxies, first, second, box, np.array([0.5, 3.5]))
+    assert counts[0] == n
+    expected = {"m10": a, "m20": a**2, "m02": s**2, "m30": a**3, "m12": a * s**2, "m40": a**4, "m22": a**2 * s**2,
+                "m04": 3.0 * s**4}
+    for name, value in expected.items():
+        assert abs(values[name][0] - value) < 4.0 * errors[name][0] + 1e-9 * abs(value), name
+    for name in ("m02", "m12", "m22", "m04"):
+        assert errors[name][0] < 0.01 * expected[name]            # tight enough to see a wrong factor

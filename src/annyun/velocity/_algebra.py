@@ -255,6 +255,11 @@ def _validate_pair_factor_input(
             f"{name} contains materially negative 1 + xi_hh ({minimum:.6g})"
         )
     return array
+#: ``residual_model`` of a result whose satellites have a variance that depends on their place in the halo: Gaussian
+#: at a given place, a mixture of Gaussians over a halo's satellites (:mod:`annyun.radial_shape`)
+PLACE_DEPENDENT_RESIDUAL_MODEL = "independent_isotropic_gaussian_at_fixed_place"
+
+
 def dress_with_isotropic_residual(
     central: Mapping[str, ArrayLike],
     residual_variance: ArrayLike,

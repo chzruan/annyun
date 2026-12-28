@@ -204,8 +204,8 @@ DO shift the mixture skewness through the E[dm * c20_g] term, even though each k
 symmetric. This is expected physics, not a bug.
 
 ## 5. One-halo
-Within a halo of mass M the bulk velocity cancels; the pairwise LOS velocity is
-Normal(0, Sigma2_ab(M, M)):
+Within a halo of mass M the bulk velocity cancels; without a radial shape the pairwise
+LOS velocity is Normal(0, Sigma2_ab(M, M)) (with one, see the end of this section):
     cs/sc: sigma_c_sq(M) + sigma_s_sq(M)
     ss:    2 * sigma_s_sq(M)                         # paper eqs. 27-28
 Per-mass r-t moments: m10 = c30 = c12 = 0; c20 = c02 = Sigma2; c40 = c04 = 3*Sigma2^2;
@@ -253,6 +253,9 @@ mu = cos(theta) = r_par / r;  v_par = mu*v_r + sqrt(1 - mu^2)*v_t.
 Dressing corollaries: c2par -> +Sigma2 (mu-INDEPENDENT); c3par unchanged;
 c4par -> +6*c2par*Sigma2 + 3*Sigma2^2. Equivalent statement:
 P_g(v_par | r) = P_h(v_par | r) convolved with Normal(0, Sigma2), for every (r, mu).
+With a radial shape and the excess e of section 3, c4par gains a further 3*e at every
+mu (mu^4*3e + 6*mu^2*(1-mu^2)*e + (1-mu^2)^2*3e = 3e), and the kernel of the convolution
+is the mixture of Gaussians over the satellites' places, not one Gaussian.
 
 `PairwiseVelocityMoments.project_los` and `project_los_moments` return the dimensional
 mean and `c2` for every result, plus `c3` and `c4` when the higher halo set exists. A
@@ -270,9 +273,14 @@ shifts and the mu-independence of the c2par shift.
 With a radial shape, (iv) holds for a satellite at a given place only: over a halo's
 satellites the kick is a mixture of Gaussians, which the fourth-order excess of
 section 3 accounts for. The two-halo terms then also assume that the place of a
-satellite in its halo does not depend on the galaxy of the other halo. That holds when
-halo moments are read at the galaxy separation (`host_center`) and is an approximation
-in the finite-profile geometries for pairs near a halo radius.
+satellite in its halo does not depend on the galaxy of the other halo. That holds for
+haloes placed at random. For clustered haloes it is an approximation in every
+`profile_geometry`, `host_center` included: pairs near the exclusion scale select
+satellites on the near side of their halo, where S^2 is not one on average (in a toy
+estimate the c20 of central-satellite pairs is 7 to 16 per cent below the model's inside
+the exclusion scale, 1 to 2 per cent above it just outside and within 0.1 per cent of it
+beyond about twice the halo radius; see `galaxy_velocity_moments.md`, "Not covered"), and
+the third moments miss 3*sigma_s^2 times the covariance of the halo infall with S^2.
 
 ## 8. Public API and result layout
 Use `TabulatedHaloPairMoments` for explicit `(M1, M2, r)` tables or

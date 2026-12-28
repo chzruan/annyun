@@ -18,7 +18,12 @@ from .hod import HOD
 from .profiles import Profile
 from .pair_kernels import _GalaxyPairKernels, _build_galaxy_pair_kernels
 from .profile_geometry import _IsotropicSatelliteOffsetKernels
-from .radial_shape import OneHaloShapeMoments, profile_shape_moments, radial_shape_of
+from .radial_shape import (
+    OneHaloShapeMoments,
+    nfw_concentration_ratio,
+    one_halo_shape_moments,
+    radial_shape_of,
+)
 from .result import ClusteringResult, MassResolutionSensitivity
 from .velocity import (
     DirectGalaxyVelocityDispersions,
@@ -28,6 +33,7 @@ from .velocity import (
     combine_one_two_halo_channels,
     convolved_two_halo_velocity_moments,
     one_halo_velocity_moments,
+    PLACE_DEPENDENT_RESIDUAL_MODEL,
     require_provider_signature,
     two_halo_velocity_moments,
     validate_evaluated_dispersions,
@@ -157,6 +163,10 @@ class HaloModel:
         self.two_halo_profile = two_halo_profile
         self.c_arr = c_arr
         self.R_h_arr = R_h_arr
+        # the satellites' concentration over the halo's, kept with the
+        # profile arrays above: all of them describe the profile as it was
+        # when the model was built
+        self._concentration_bias = float(getattr(profile, "concentration_bias", 1.0))
         self.u_s_r = u_s_r
         self.u_s_k = u_s_k
         self.transform_u_s_k = transform_u_s_k
@@ -376,17 +386,22 @@ class HaloModel:
     def _satellite_shape_moments(
         self, radial_shape: str, quadrature_points: int
     ) -> OneHaloShapeMoments:
-        """Moments of a radial shape over the one-halo pairs on ``(logM, r)``, kept per shape."""
+        """Moments of a radial shape over the one-halo pairs on ``(logM, r)``, kept per shape.
+
+        For the halo radii and satellite concentrations the model was built
+        with, the ones of its pair kernels: a profile changed in place
+        afterwards does not reach one and not the other.
+        """
+        nfw_concentration_ratio(radial_shape, self.profile)   # refuses other profiles
         key = (radial_shape, int(quadrature_points))
         cached = self._shape_moments_cache.get(key)
         if cached is None:
-            cached = profile_shape_moments(
-                radial_shape,
-                self.profile,
-                r=self.r,
-                logM=self.logM,
-                z=self.z,
-                cosmo=self.cosmo,
+            cached = one_halo_shape_moments(
+                self.r,
+                radius=self.R_h_arr,
+                concentration=self.c_arr,
+                eta=self._concentration_bias,
+                radial_shape=radial_shape,
                 quadrature_points=key[1],
             )
             self._shape_moments_cache[key] = cached
@@ -630,9 +645,16 @@ class HaloModel:
           variance averaged over its halo, so the first, second and third
           moments are those without the shape; the fourth moments gain the
           factor ``<S^4>`` on the satellite's own fourth moment. This takes
-          the place of a satellite in its halo as independent of the other
-          halo, which the finite-profile modes do not: there the mean variance
-          is an approximation for the pairs near a halo radius.
+          the place of a satellite in its halo as independent of the galaxy
+          of the other halo. That is exact for haloes placed at random and an
+          approximation for clustered ones, in every ``profile_geometry``:
+          pairs near the exclusion scale select satellites on the near side
+          of their halo (``docs/galaxy_velocity_moments.md``, "Not covered",
+          has an estimate of the size).
+
+        The shape needs an :class:`annyun.NFWProfile` with the NFW density
+        (:func:`annyun.radial_shape.nfw_concentration_ratio`) and uses the
+        halo radii and concentrations the model was built with.
 
         A scatter of the halo dispersion at fixed mass is not part of this:
         the fourth moments lack ``fourth_moment_ratio`` with or without a
@@ -842,6 +864,8 @@ class HaloModel:
             geometry_assumptions["satellite_radial_shape"] = radial_shape
             geometry_assumptions["two_halo_satellite_variance"] = (
                 "halo_mean_with_fourth_moment_factor"
+                if satellite_fourth_excess is not None
+                else "halo_mean"
             )
         return GalaxyVelocityMomentsResult(
             r=self.r,
@@ -861,7 +885,11 @@ class HaloModel:
                     if profile_geometry == "host_center"
                     else "finite_offset_convolution"
                 ),
-                "residual_model": "independent_isotropic_gaussian",
+                "residual_model": (
+                    "independent_isotropic_gaussian"
+                    if radial_shape is None
+                    else PLACE_DEPENDENT_RESIDUAL_MODEL
+                ),
                 "maximum_moment_order": (
                     4 if evaluated_halo_moments.has_higher_order else 2
                 ),

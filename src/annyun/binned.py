@@ -89,10 +89,10 @@ from .cosmology import validate_flat_lcdm
 from .hod import HOD
 from .ft import paired_k_from_r
 from .profile_geometry import _IsotropicSatelliteOffsetKernels
-from .profiles import NFWProfile
 from .radial_shape import (
     RADIAL_SHAPES,
     jeans_shape_fourth_moment,
+    nfw_concentration_ratio,
     profile_shape_moments,
     radial_shape_of,
 )
@@ -107,6 +107,7 @@ from .velocity import (
     combine_one_two_halo_channels,
     convolved_binned_two_halo_channel,
     dress_with_isotropic_residual,
+    PLACE_DEPENDENT_RESIDUAL_MODEL,
     isotropic_gaussian_pair_densities,
     moments_from_densities,
     raw_to_central_moments,
@@ -801,16 +802,9 @@ class BinnedHaloModel:
             )
         if self.profile is not None and self.cosmo is None:
             raise ValueError("cosmo is required whenever a profile is supplied")
-        if (
-            self._radial_shape is not None
-            and self.profile is not None
-            and not isinstance(self.profile, NFWProfile)
-        ):
-            raise NotImplementedError(
-                f"radial_shape={self._radial_shape!r} is the dispersion of "
-                "satellites on an NFW profile, normalised over them: it needs "
-                f"an annyun.NFWProfile, not {type(self.profile).__name__}"
-            )
+        if self._radial_shape is not None and self.profile is not None:
+            # refuses a profile the shape is not defined for
+            nfw_concentration_ratio(self._radial_shape, self.profile)
         if self.cosmo is not None:
             validate_flat_lcdm(self.cosmo)
 
@@ -1062,8 +1056,11 @@ class BinnedHaloModel:
 
         ``sigma_s_sq[b]**2 * (<S^4>_b - 1)`` with ``<S^4>_b`` the mean of
         ``<S^4>`` of the haloes of the bin, weighted with their abundance and
-        satellite occupation on the quadrature nodes (the bin midpoint on the
-        tagged cell-constant route). Used by the two-halo fourth moments.
+        satellite occupation on the quadrature nodes; without a cumulative
+        mass function, ``<S^4>`` at the bin midpoint. Used by the two-halo
+        fourth moments. Like the two-halo dressing itself it takes one
+        variance for a bin: the spread of ``sigma_s_sq`` and its correlation
+        with ``<S^4>`` inside a bin are not represented.
         """
         if self._radial_shape is None or self.profile is None:
             return None
@@ -1082,7 +1079,7 @@ class BinnedHaloModel:
             measure = self._node_weights * self._node_density
         occupation = np.asarray(self.hod.N_s(nodes), dtype=float)
         concentration, _ = self.profile.c_and_R(nodes, z, self.cosmo)
-        eta = float(getattr(self.profile, "concentration_bias", 1.0))
+        eta = nfw_concentration_ratio(self._radial_shape, self.profile)
         fourth = jeans_shape_fourth_moment(np.asarray(concentration, dtype=float) / eta, eta)
         mean_fourth = np.ones(n_bins)
         for b, section in enumerate(slices):
@@ -1506,9 +1503,12 @@ class BinnedHaloModel:
             "r_convention": self.inputs.tables.r_convention,
         }
         if self._radial_shape is not None:
+            assumptions["residual_model"] = PLACE_DEPENDENT_RESIDUAL_MODEL
             assumptions["satellite_radial_shape"] = self._radial_shape
             assumptions["two_halo_satellite_variance"] = (
                 "halo_mean_with_fourth_moment_factor"
+                if self.inputs.tables.has_higher_order
+                else "halo_mean"
             )
         return assumptions
 
@@ -1681,6 +1681,11 @@ class BinnedHaloModel:
                 "pair_normalization": "ordered channels; D = n_g^2 (1 + xi_gg)",
                 "r_convention": self.inputs.tables.r_convention,
                 "mass_convention": self.inputs.binning.mass_convention,
+                **(
+                    {}
+                    if self._radial_shape is None
+                    else {"satellite_radial_shape": self._radial_shape}
+                ),
             },
             coverage=self.inputs.coverage,
             error_budget=self.error_budget(),

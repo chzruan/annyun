@@ -20,6 +20,7 @@ from ..pair_kernels import (
     _TwoHaloPairKernel,
 )
 from ._algebra import (
+    PLACE_DEPENDENT_RESIDUAL_MODEL,
     dress_with_isotropic_residual,
     isotropic_gaussian_pair_densities,
 )
@@ -150,7 +151,10 @@ def one_halo_velocity_moments(
                 **(
                     {}
                     if satellite_shape is None
-                    else {"satellite_radial_shape": satellite_shape.radial_shape}
+                    else {
+                        "residual_model": PLACE_DEPENDENT_RESIDUAL_MODEL,
+                        "satellite_radial_shape": satellite_shape.radial_shape,
+                    }
                 ),
             },
         )
@@ -283,6 +287,8 @@ def _host_center_two_halo_channel(
         "residual_model": "independent_isotropic_gaussian",
         "maximum_moment_order": 4 if halo_moments.has_higher_order else 2,
     }
+    if excess_1 is not None or excess_2 is not None:
+        metadata["residual_model"] = PLACE_DEPENDENT_RESIDUAL_MODEL
     if assumptions is not None:
         metadata.update(assumptions)
     return moments_from_densities(

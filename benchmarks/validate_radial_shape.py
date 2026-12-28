@@ -13,7 +13,7 @@ The last block is for pairs of galaxies of two haloes, where the shape enters th
 factor ``<S^4>`` on a satellite's own fourth moment: the model with the factor against the same model without it,
 for all pairs between 3 and 12 Mpc/h, averaged over several realisations.
 
-Run with (about six minutes and 6 GB with the defaults)
+Run with (about six minutes and 4 GB with the defaults)
 
     python benchmarks/validate_radial_shape.py
 """
