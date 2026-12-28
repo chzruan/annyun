@@ -258,6 +258,7 @@ def _validate_pair_factor_input(
 def dress_with_isotropic_residual(
     central: Mapping[str, ArrayLike],
     residual_variance: ArrayLike,
+    fourth_excess: ArrayLike | None = None,
 ) -> RawVelocityMoments:
     """Add an independent isotropic Gaussian residual to halo-centre moments.
 
@@ -271,6 +272,13 @@ def dress_with_isotropic_residual(
     fourth moments gain the Gaussian's own contribution:
     ``c40 -> c40 + 6 s c20 + 3 s**2`` and
     ``c22 -> c22 + s (c20 + c02) + s**2``.
+
+    ``fourth_excess`` (optional, broadcastable) is for a residual that is
+    isotropic but not Gaussian: ``e = E[x**4] / 3 - s**2 = E[x**2 y**2] -
+    s**2`` of the pair residual, the sum of the two galaxies' own excesses.
+    Its fourth-moment tensor is isotropic too, so ``c40`` and ``c04`` gain
+    ``3 e`` and ``c22`` gains ``e``. A satellite whose variance depends on its
+    place in the halo is such a residual (:mod:`annyun.radial_shape`).
 
     Every path that applies a residual -- host-centre, finite-profile, and the
     binned reduction -- goes through this function, so the algebra exists once.
@@ -287,15 +295,23 @@ def dress_with_isotropic_residual(
             c02=c02_g,
         )
     residual_sq = residual**2
+    c40_g = central["c40"] + 6.0 * residual * c20 + 3.0 * residual_sq
+    c22_g = central["c22"] + residual * (c20 + c02) + residual_sq
+    c04_g = central["c04"] + 6.0 * residual * c02 + 3.0 * residual_sq
+    if fourth_excess is not None:
+        excess = np.asarray(fourth_excess, dtype=float)
+        c40_g = c40_g + 3.0 * excess
+        c22_g = c22_g + excess
+        c04_g = c04_g + 3.0 * excess
     return central_to_raw_moments(
         m10=central["m10"],
         c20=c20_g,
         c02=c02_g,
         c30=central["c30"],
         c12=central["c12"],
-        c40=central["c40"] + 6.0 * residual * c20 + 3.0 * residual_sq,
-        c22=central["c22"] + residual * (c20 + c02) + residual_sq,
-        c04=central["c04"] + 6.0 * residual * c02 + 3.0 * residual_sq,
+        c40=c40_g,
+        c22=c22_g,
+        c04=c04_g,
     )
 
 

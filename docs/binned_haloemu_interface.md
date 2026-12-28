@@ -181,12 +181,47 @@ ingredients = model.liulu_ingredients()   # -> Liulu TabulatedMoments/NIGPDF
 budget = model.error_budget()
 ```
 
+## Satellite dispersion that depends on radius
+
+`PerBinVelocityDispersions(sigma_c_sq=..., sigma_s_sq=..., radial_shape="jeans")`
+keeps one variance per bin and adds the Jeans shape of the satellites'
+dispersion inside each halo: a satellite's variance is `sigma_s_sq[b]` times
+`S^2(|x| / R_h)`, of unit mean over a halo's satellites, so `sigma_s_sq[b]`
+stays the variance averaged over the satellites. A provider with
+`radial_shape="jeans"` (`HaloDispersionVelocityBias`) is taken the same way.
+The scheme is that of `populate_hod`; the physics, what is covered and the
+validation are in [`galaxy_velocity_moments.md`](galaxy_velocity_moments.md),
+section "Satellite dispersion that depends on radius". In this model:
+
+- one-halo term: the pair's variance and its square are averaged over the
+  pairs at each separation for every mass node, with that node's own halo
+  radius and concentration (not the bin's), in the second and fourth moments;
+  the convolutions use `one_halo_quadrature_points` points per panel;
+- two-halo term, both `profile_geometry` modes and both `geometry_method`s:
+  first to third moments unchanged; the fourth moments gain per bin
+  `sigma_s_sq[b]^2 (<S^4>_b - 1)` for each satellite of the pair, with
+  `<S^4>_b` averaged over the bin with abundance times satellite occupation;
+- pair densities, `xi_gg` and the coverage and error-budget reports do not
+  change; the result assumptions gain `satellite_radial_shape`;
+- needs `profile=NFWProfile(...)`; another profile or another shape name is
+  an error.
+
+The shape moments depend on the mass nodes, the separations, the profile and
+the cosmology, not on the HOD or the variances: the last eight sets are kept
+(by value), so a model rebuilt for each parameter vector with the same haloes
+pays for them once (about 1.5 s for 20 bins of 64 nodes and 40
+separations).
+
 ## Validation status
 
 Automated (see `tests/test_binned_halo_model.py`): unit-HOD reduction
 reproduces the reference pair-weighted aggregation to machine precision;
 closure at 1e-12; ordered channels, symmetry, units, and `m10 < 0` parity;
-all cell policies with coverage reports; support preflights.  The checks
+all cell policies with coverage reports; support preflights.  The radial
+shape of the satellites' dispersion is tested against mock galaxies in
+`tests/test_radial_shape.py` (one-halo second and fourth moments with a
+provider and with per-bin variances; two-halo fourth moments in every
+geometry path against the algebra).  The checks
 that needed live Haloemu (the `vel_binned` single-bin aggregation, native
 `c12` on both gravities with loud degraded fallbacks, and the Haloemu →
 Annyun → Liulu NIG smoke tests for LCDM and fRn1) were removed with the

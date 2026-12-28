@@ -34,6 +34,28 @@
   variance per mass cannot describe; `populate_hod` refuses satellite concentrations below one, where the radius
   sampler does not always converge; a test with stored numbers fixes the random sequence of the base scheme.
 
+- The halo models take the radial shape of the satellites' dispersion (2026-12-28), which they refused until now:
+  `HaloModel.galaxy_velocity_moments` with a provider that has `radial_shape="jeans"`
+  (`HaloDispersionVelocityBias`), and `BinnedHaloModel` with such a provider or with the new
+  `PerBinVelocityDispersions(..., radial_shape="jeans")`. New module `annyun.radial_shape`. One-halo pairs, second
+  and fourth moments, radial and transverse: a central-satellite pair has the satellite's variance at the pair
+  separation, a satellite pair the profile's convolutions weighted with the shape and its square, integrated
+  directly halo by halo. Two-halo pairs, every geometry: first to third moments unchanged (each satellite keeps the
+  variance averaged over its halo); the fourth moments gain the factor `<S^4>` on the satellite's own fourth
+  moment (`jeans_shape_fourth_moment`, 1.011 to 1.084 for concentrations 4 to 15), which Paper II had left out.
+  Pair densities are unchanged, and without a shape every result is bit for bit the one of before (3016 arrays of
+  both models compared with commit `2f0cfea`). Refused: shapes other than `"jeans"`, profiles other than
+  `NFWProfile`. Not covered: in the finite-profile geometries the two-halo moments use the halo-mean variance also
+  for pairs near a halo radius; `fourth_moment_ratio` (scatter of the halo dispersion) is still not applied.
+  `HaloModel.galaxy_velocity_moments` gained `shape_quadrature_points`; `dress_with_isotropic_residual` and the
+  two-halo functions an optional fourth-moment excess. Tested against mock galaxies of `populate_hod` with the same
+  scheme (`tests/test_radial_shape.py`, `benchmarks/validate_radial_shape.py`): one-halo central-satellite and
+  satellite-satellite second and fourth moments agree in 12 separation bins (chi2/n 0.4 to 2.6, mean 1.16) and to
+  0.20 per cent or better for all pairs (errors 0.08 to 0.22 per cent), with the shape for satellite concentrations
+  of 1 and 0.5 times the halo's and without it (`S = 1`), while the model of the other kind is excluded
+  (chi2/n above 580); two-halo fourth moments agree to 0.17 per cent with the factor `<S^4>` and are 1.3 to 2.6 per
+  cent off (13 to 32 standard deviations) without it.
+
 ### Changed
 
 - `BinnedHaloModel(unsupported_cells=...)` now defaults to

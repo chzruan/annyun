@@ -126,6 +126,13 @@ recentering formulas used internally.
 velocity-bias provider. `sigma_vir` is a user-provided one-dimensional standard
 deviation; the adapter returns `(alpha_c * sigma_vir)**2` and
 `(alpha_s * sigma_vir)**2` and never derives a virial relation internally.
+`HaloDispersionVelocityBias(..., radial_shape="jeans")` makes a satellite's
+dispersion follow the Jeans shape of its halo; `HaloModel` and
+`BinnedHaloModel` (also through
+`PerBinVelocityDispersions(..., radial_shape="jeans")`) then predict the
+one-halo second and fourth moments from the satellites' places and add the
+factor `<S^4>` to the two-halo fourth moments: see
+`docs/galaxy_velocity_moments.md`.
 The default `host_center` geometry evaluates halo moments at `R = r` and
 `R_hat = r_hat`: satellite profiles follow the `HaloModel.two_halo_profile`
 pair-weight convention but do not rotate the velocity orientation. The

@@ -419,12 +419,19 @@ class HaloDispersionVelocityBias:
       dispersions and ``<sigma_h**4>`` exceeds ``<sigma_h**2>**2`` by
       :meth:`fourth_moment_ratio`, which a model must apply itself;
     - the radial shape: one-halo pairs at a given separation select satellites
-      at particular radii, so their dispersion is not the halo average.
+      at particular radii, so their dispersion is not the halo average, and a
+      satellite's own fourth moment exceeds that of a Gaussian of the mean
+      variance by ``<S**4>``.
 
-    annyun's own halo models (:class:`annyun.halo_model.HaloModel` and the
-    binned model) treat every galaxy of a mass as Gaussian with one variance.
-    They refuse a scheme with a radial shape, and with a scatter their fourth
-    moments lack the factor :meth:`fourth_moment_ratio`.
+    annyun's own halo models (:class:`annyun.halo_model.HaloModel` and
+    :class:`annyun.binned.BinnedHaloModel`) take the radial shape from this
+    attribute and add what :meth:`evaluate` cannot give
+    (:mod:`annyun.radial_shape`): the variance of one-halo pairs as a function
+    of their separation, in the second and fourth moments, and the factor
+    ``<S**4>`` in the fourth moments of pairs in two haloes. They need an
+    :class:`~annyun.profiles.NFWProfile` for it. They still do not apply
+    :meth:`fourth_moment_ratio`: with a scatter their fourth moments lack it,
+    with or without a shape.
 
     With satellites of their own concentration (``eta`` in
     :meth:`satellite_shape`) the shape is still normalised to unit mean square
@@ -538,7 +545,9 @@ class HaloDispersionVelocityBias:
 def refuse_radial_shape(provider: object, model: str) -> None:
     """Raise if a velocity scheme makes the satellites' dispersion depend on radius.
 
-    For models that describe every galaxy of a mass by one variance.
+    For a model that describes every galaxy of a mass by one variance and has
+    nothing for the shape. annyun's own halo models no longer call it: they
+    take the shape (:mod:`annyun.radial_shape`).
     """
     if getattr(provider, "radial_shape", None) is not None:
         raise NotImplementedError(

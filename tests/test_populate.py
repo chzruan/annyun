@@ -695,11 +695,12 @@ def test_populate_mass_dependent_bias_and_scatter(cosmo, profile, hod):
         np.testing.assert_allclose(np.std(ratio / scatter(log_mass[use][first])), 1.0, rtol=0.1)
 
 
-def test_halo_models_refuse_a_radial_shape(cosmo, profile, hod):
+def test_a_model_of_one_variance_per_mass_can_refuse_a_radial_shape(cosmo, profile, hod):
+    """The helper for models that have nothing for the shape. annyun's own models take it: tests/test_radial_shape.py."""
     from annyun.velocity import HaloDispersionVelocityBias, refuse_radial_shape
 
     shaped = HaloDispersionVelocityBias(sigma_median=_median_dispersion, radial_shape="jeans")
     refuse_radial_shape(HaloDispersionVelocityBias(sigma_median=_median_dispersion), "a model")
     refuse_radial_shape(object(), "a model")                      # providers without the attribute pass
     with pytest.raises(NotImplementedError, match="one velocity variance per mass"):
-        refuse_radial_shape(shaped, "HaloModel")
+        refuse_radial_shape(shaped, "a model of one variance per mass")
